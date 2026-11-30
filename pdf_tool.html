@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF 文件压缩</title>
+<style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #eef1f6; color: #1f2329; height: 100vh; display: flex; flex-direction: column; }
+
+    .topbar { display: flex; align-items: center; gap: 10px; padding: 14px 22px; background: #fff; border-bottom: 1px solid #e3e7ee; }
+    .topbar .logo { width: 28px; height: 28px; border-radius: 6px; background: #2f6bff; color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+    .topbar h1 { font-size: 16px; font-weight: 600; margin: 0; }
+    .topbar .sub { font-size: 12px; color: #8a9099; margin-left: 4px; }
+    .topbar .status { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #f2f4f8; color: #6b7280; }
+    .topbar .status.ok { background: #e8f3ff; color: #2f6bff; }
+    .topbar .status.bad { background: #fff1f0; color: #e54545; }
+
+    .layout { flex: 1; display: flex; gap: 16px; padding: 16px 22px 22px; min-height: 0; }
+
+    /* ---------- 左侧：上传 / 预览 ---------- */
+    .stage { flex: 1; min-width: 0; background: #fff; border-radius: 10px; border: 1px solid #e3e7ee; display: flex; flex-direction: column; overflow: hidden; }
+    .filebar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid #f0f2f6; font-size: 13px; }
+    .filebar .name { font-weight: 600; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .filebar .size { color: #8a9099; }
+    .filebar .spacer { flex: 1; }
+    .link-btn { border: 1px solid #d8dde6; background: #fff; color: #4b5563; font-size: 12px; padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+    .link-btn:hover { border-color: #2f6bff; color: #2f6bff; }
+
+    .dropzone { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; margin: 16px; border: 2px dashed #cfd6e4; border-radius: 10px; color: #8a9099; cursor: pointer; transition: .15s; text-align: center; padding: 20px; }
+    .dropzone:hover, .dropzone.dragover { border-color: #2f6bff; background: #f7faff; color: #2f6bff; }
+    .dropzone .icon { font-size: 40px; line-height: 1; }
+    .dropzone .tip { font-size: 13px; }
+    .dropzone .hint { font-size: 12px; color: #aab1bd; }
+
+    .preview-wrap { flex: 1; display: none; padding: 0 16px 16px; min-height: 0; }
+    .preview-wrap iframe { width: 100%; height: 100%; border: 1px solid #eef0f4; border-radius: 8px; background: #f7f8fa; }
+
+    /* ---------- 右侧：参数面板 ---------- */
+    .panel { width: 340px; flex-shrink: 0; background: #fff; border-radius: 10px; border: 1px solid #e3e7ee; display: flex; flex-direction: column; }
+    .panel-body { flex: 1; overflow-y: auto; padding: 18px; }
+    .panel-title { font-size: 13px; font-weight: 600; color: #8a9099; margin: 0 0 12px; letter-spacing: .5px; }
+
+    .opt { display: block; border-radius: 8px; padding: 12px; margin-bottom: 10px; border: 1px solid #eceff4; cursor: pointer; transition: .15s; }
+    .opt:hover { border-color: #cfd9f0; }
+    .opt.active { border-color: #2f6bff; background: #f7faff; }
+    .opt-head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+    .opt-head input { accent-color: #2f6bff; margin: 0; }
+    .opt-body { margin: 12px 0 0 26px; display: none; }
+    .opt.active .opt-body { display: block; }
+
+    select, input[type="number"] { font-family: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #d8dde6; border-radius: 6px; outline: none; background: #fff; color: #1f2329; }
+    select:focus, input[type="number"]:focus { border-color: #2f6bff; }
+    select { width: 100%; }
+
+    .size-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #4b5563; flex-wrap: wrap; }
+    .size-row .origin { color: #8a9099; }
+    .size-row input { width: 92px; text-align: center; }
+    .size-row .unit { color: #4b5563; }
+    .chips { display: flex; gap: 8px; margin-top: 10px; }
+    .chip { font-size: 12px; padding: 4px 10px; border-radius: 12px; border: 1px solid #d8dde6; background: #fff; color: #4b5563; cursor: pointer; }
+    .chip:hover { border-color: #2f6bff; color: #2f6bff; }
+
+    /* 结果卡 */
+    .result { margin-top: 18px; border-top: 1px dashed #e3e7ee; padding-top: 16px; display: none; }
+    .result.show { display: block; }
+    .result-row { display: flex; justify-content: space-between; font-size: 13px; padding: 6px 0; color: #4b5563; }
+    .result-row b { color: #1f2329; font-weight: 600; }
+    .result-row .good { color: #16a34a; }
+    .result-row .warn { color: #e08a00; }
+    .notice { font-size: 12px; line-height: 1.6; padding: 8px 10px; border-radius: 6px; background: #f2f4f8; color: #6b7280; margin-top: 8px; }
+
+    .footer { padding: 14px 18px 18px; border-top: 1px solid #f0f2f6; }
+    .primary { width: 100%; border: none; border-radius: 8px; padding: 12px; font-size: 14px; font-weight: 600; color: #fff; background: #2f6bff; cursor: pointer; }
+    .primary:hover:not(:disabled) { background: #1f56e0; }
+    .primary:disabled { background: #b9c6e8; cursor: not-allowed; }
+    .download { width: 100%; border: none; border-radius: 8px; padding: 12px; font-size: 14px; font-weight: 600; color: #fff; background: #16a34a; cursor: pointer; margin-top: 10px; display: none; text-decoration: none; text-align: center; }
+    .download.show { display: block; }
+    .download:hover { background: #128a3f; }
+
+    .toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); background: rgba(31,35,41,.92); color: #fff; font-size: 13px; padding: 10px 18px; border-radius: 8px; opacity: 0; pointer-events: none; transition: .2s; max-width: 70vw; }
+    .toast.show { opacity: 1; }
+
+    @media (max-width: 900px) {
+        .layout { flex-direction: column; padding: 12px; }
+        .panel { width: 100%; }
+        .stage { min-height: 320px; }
+    }
+</style>
+</head>
+<body>
+    <div class="topbar">
+        <div class="logo">PDF</div>
+        <h1>文件压缩</h1>
+        <span class="sub">按体积 / 按品质两种方式，压缩结果直接下载</span>
+        <span class="status" id="tokenStatus">正在检查令牌...</span>
+    </div>
+
+    <div class="layout">
+        <!-- 左侧：上传与预览 -->
+        <div class="stage">
+            <div class="filebar">
+                <span class="name" id="fileName">尚未选择文件</span>
+                <span class="size" id="fileSize"></span>
+                <span class="spacer"></span>
+                <button class="link-btn" id="removeBtn" style="display:none">移除文件</button>
+            </div>
+            <div class="dropzone" id="dropzone">
+                <div class="icon">＋</div>
+                <div class="tip">点击选择，或把 PDF 拖到这里</div>
+                <div class="hint">单个文件不超过 100MB，不支持加密 PDF</div>
+                <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
+            </div>
+            <div class="preview-wrap" id="previewWrap">
+                <iframe id="preview" title="PDF 预览"></iframe>
+            </div>
+        </div>
+
+        <!-- 右侧：压缩参数 -->
+        <div class="panel">
+            <div class="panel-body">
+                <p class="panel-title">压缩方式</p>
+
+                <label class="opt active" id="optSize">
+                    <div class="opt-head">
+                        <input type="radio" name="mode" value="size" checked>
+                        <span>按体积压缩</span>
+                    </div>
+                    <div class="opt-body">
+                        <div class="size-row">
+                            <span class="origin" id="originSize">0.00MB</span>
+                            <span>→</span>
+                            <input type="number" id="targetMB" min="0.02" step="0.01" value="0.99">
+                            <span class="unit">MB</span>
+                        </div>
+                        <div class="chips">
+                            <button class="chip" data-ratio="0.75">原大小 75%</button>
+                            <button class="chip" data-ratio="0.5">原大小 50%</button>
+                            <button class="chip" data-ratio="0.25">原大小 25%</button>
+                        </div>
+                    </div>
+                </label>
+
+                <label class="opt" id="optQuality">
+                    <div class="opt-head">
+                        <input type="radio" name="mode" value="quality">
+                        <span>按品质压缩</span>
+                    </div>
+                    <div class="opt-body">
+                        <select id="level">
+                            <option value="high">高品质（放大也清晰，体积较大）</option>
+                            <option value="medium" selected>中品质（屏幕阅读无差别）</option>
+                            <option value="low">高压缩（能看清文字，图片偏糊）</option>
+                        </select>
+                    </div>
+                </label>
+
+                <div class="result" id="result">
+                    <div class="result-row"><span>原始大小</span><b id="rOrigin">-</b></div>
+                    <div class="result-row"><span>压缩后</span><b id="rCompressed">-</b></div>
+                    <div class="result-row"><span>压缩率</span><b class="good" id="rRatio">-</b></div>
+                    <div class="result-row"><span>处理方式</span><b id="rMode">-</b></div>
+                    <div class="notice" id="rNotice" style="display:none"></div>
+                </div>
+            </div>
+
+            <div class="footer">
+                <button class="primary" id="startBtn" disabled>开始压缩</button>
+                <a class="download" id="downloadBtn" href="#" download>下载压缩后的 PDF</a>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+<script>
+    const MODE_LABELS = {
+        none: '无需压缩',
+        repack: '无损重写（不损失画质）',
+        image: '图片重压缩（文字保留矢量）',
+        raster: '整页光栅化（文字转为图片）'
+    };
+    const MAX_BYTES = 100 * 1024 * 1024;
+
+    const el = id => document.getElementById(id);
+    const dropzone = el('dropzone'), fileInput = el('fileInput'), preview = el('preview');
+    const fileNameEl = el('fileName'), fileSizeEl = el('fileSize'), previewWrap = el('previewWrap');
+    const removeBtn = el('removeBtn'), originSizeEl = el('originSize'), targetInput = el('targetMB');
+    const levelSelect = el('level'), startBtn = el('startBtn'), downloadBtn = el('downloadBtn');
+    const resultBox = el('result'), toastEl = el('toast');
+
+    // 令牌沿用聊天页的约定：?token=xxx 或 sessionStorage
+    const params = new URLSearchParams(location.search);
+    const token = (params.get('token') || sessionStorage.getItem('token') || '').trim();
+    if (token) sessionStorage.setItem('token', token);
+    if (params.has('token')) window.history.replaceState(null, '', location.pathname);
+
+    const statusEl = el('tokenStatus');
+    if (token) {
+        statusEl.textContent = '令牌已就绪';
+        statusEl.classList.add('ok');
+    } else {
+        statusEl.textContent = '缺少接口令牌';
+        statusEl.classList.add('bad');
+    }
+
+    let currentFile = null;
+    let sourceUrl = null;
+    let resultUrl = null;
+    let busy = false;
+
+    function formatSize(bytes) {
+        if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(2) + 'MB';
+        if (bytes >= 1024) return (bytes / 1024).toFixed(0) + 'KB';
+        return bytes + 'B';
+    }
+
+    function toast(text, ms = 2600) {
+        toastEl.textContent = text;
+        toastEl.classList.add('show');
+        clearTimeout(toast.timer);
+        toast.timer = setTimeout(() => toastEl.classList.remove('show'), ms);
+    }
+
+    function revoke(url) { if (url) URL.revokeObjectURL(url); }
+
+    function resetResult() {
+        revoke(resultUrl);
+        resultUrl = null;
+        resultBox.classList.remove('show');
+        downloadBtn.classList.remove('show');
+        downloadBtn.removeAttribute('href');
+    }
+
+    function setFile(file) {
+        if (!file) return;
+        if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+            toast('只能上传 PDF 文件');
+            return;
+        }
+        if (file.size > MAX_BYTES) {
+            toast('文件超过 100MB 上限');
+            return;
+        }
+
+        revoke(sourceUrl);
+        resetResult();
+        currentFile = file;
+        sourceUrl = URL.createObjectURL(file);
+
+        fileNameEl.textContent = file.name;
+        fileNameEl.title = file.name;
+        fileSizeEl.textContent = formatSize(file.size);
+        originSizeEl.textContent = formatSize(file.size);
+        removeBtn.style.display = 'inline-block';
+        dropzone.style.display = 'none';
+        previewWrap.style.display = 'block';
+        preview.src = sourceUrl + '#toolbar=0&navpanes=0&view=FitH';
+
+        // 默认目标体积取原大小的一半，最少 0.02MB
+        targetInput.value = Math.max(0.02, Math.round(file.size / 1024 / 1024 * 50) / 100).toFixed(2);
+        startBtn.disabled = !token;
+    }
+
+    function clearFile() {
+        revoke(sourceUrl);
+        resetResult();
+        currentFile = null;
+        sourceUrl = null;
+        fileInput.value = '';
+        fileNameEl.textContent = '尚未选择文件';
+        fileSizeEl.textContent = '';
+        originSizeEl.textContent = '0.00MB';
+        removeBtn.style.display = 'none';
+        preview.removeAttribute('src');
+        previewWrap.style.display = 'none';
+        dropzone.style.display = 'flex';
+        startBtn.disabled = true;
+    }
+
+    /* ---------------- 上传交互 ---------------- */
+    dropzone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', e => setFile(e.target.files[0]));
+    removeBtn.addEventListener('click', clearFile);
+
+    ['dragenter', 'dragover'].forEach(evt =>
+        dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.add('dragover'); }));
+    ['dragleave', 'drop'].forEach(evt =>
+        dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.remove('dragover'); }));
+    dropzone.addEventListener('drop', e => setFile(e.dataTransfer.files[0]));
+    // 拖到预览区也允许替换文件
+    previewWrap.addEventListener('dragover', e => e.preventDefault());
+    previewWrap.addEventListener('drop', e => { e.preventDefault(); setFile(e.dataTransfer.files[0]); });
+
+    /* ---------------- 参数交互 ---------------- */
+    document.querySelectorAll('input[name="mode"]').forEach(radio => {
+        radio.addEventListener('change', () => {
+            el('optSize').classList.toggle('active', radio.value === 'size' && radio.checked);
+            el('optQuality').classList.toggle('active', radio.value === 'quality' && radio.checked);
+            resetResult();
+        });
+    });
+
+    document.querySelectorAll('.chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+            if (!currentFile) return;
+            const ratio = parseFloat(chip.dataset.ratio);
+            targetInput.value = Math.max(0.02, currentFile.size * ratio / 1024 / 1024).toFixed(2);
+        });
+    });
+
+    function currentMode() {
+        return document.querySelector('input[name="mode"]:checked').value;
+    }
+
+    /* ---------------- 压缩 ---------------- */
+    async function startCompress() {
+        if (busy || !currentFile) return;
+        if (!token) {
+            toast('缺少接口令牌，请通过 ?token=令牌 访问本页面');
+            return;
+        }
+
+        const mode = currentMode();
+        const form = new FormData();
+        form.append('file', currentFile, currentFile.name);
+        form.append('mode', mode);
+        if (mode === 'size') {
+            const target = parseFloat(targetInput.value);
+            if (!target || target <= 0) {
+                toast('请输入有效的目标体积');
+                return;
+            }
+            form.append('target_mb', String(target));
+        } else {
+            form.append('level', levelSelect.value);
+        }
+
+        busy = true;
+        const oldText = startBtn.textContent;
+        startBtn.disabled = true;
+        startBtn.textContent = '压缩中，请稍候...';
+        resetResult();
+
+        try {
+            const resp = await fetch('/api/pdf/compress', {
+                method: 'POST',
+                headers: { 'Authorization': 'Bearer ' + token },
+                body: form
+            });
+
+            if (!resp.ok) {
+                let detail = 'HTTP ' + resp.status;
+                try {
+                    const data = await resp.json();
+                    detail = data.detail || detail;
+                } catch (_) { /* 非 JSON 错误体，保留状态码 */ }
+                throw new Error(detail);
+            }
+
+            const blob = await resp.blob();
+            revoke(resultUrl);
+            resultUrl = URL.createObjectURL(blob);
+
+            const originSize = parseInt(resp.headers.get('X-Original-Size') || '', 10) || currentFile.size;
+            const compressedSize = parseInt(resp.headers.get('X-Compressed-Size') || '', 10) || blob.size;
+            const usedMode = resp.headers.get('X-Compress-Mode') || '';
+            const reached = resp.headers.get('X-Compress-Reached') !== '0';
+
+            el('rOrigin').textContent = formatSize(originSize);
+            el('rCompressed').textContent = formatSize(compressedSize);
+            const saved = originSize > 0 ? (1 - compressedSize / originSize) * 100 : 0;
+            el('rRatio').textContent = saved > 0 ? Math.round(saved) + '%' : '0%（体积未变小）';
+            el('rMode').textContent = MODE_LABELS[usedMode] || usedMode || '-';
+
+            const notice = el('rNotice');
+            if (usedMode === 'raster') {
+                notice.style.display = 'block';
+                notice.textContent = '为达到目标体积，已把页面转为图片，文字将无法再复制或编辑。';
+            } else if (!reached) {
+                notice.style.display = 'block';
+                notice.textContent = '已达到压缩极限，结果仍略大于目标体积。可以适当提高目标体积后重试。';
+            } else {
+                notice.style.display = 'none';
+            }
+
+            const stem = currentFile.name.replace(/\.pdf$/i, '');
+            downloadBtn.href = resultUrl;
+            downloadBtn.download = stem + '_compressed.pdf';
+            downloadBtn.classList.add('show');
+            resultBox.classList.add('show');
+            toast('压缩完成，可下载结果');
+        } catch (err) {
+            toast('压缩失败：' + err.message, 4000);
+        } finally {
+            busy = false;
+            startBtn.textContent = oldText;
+            startBtn.disabled = !currentFile || !token;
+        }
+    }
+
+    startBtn.addEventListener('click', startCompress);
+</script>
+</body>
+</html>

@@ -1,6 +1,8 @@
 import os
 import secrets
 from pathlib import Path
+from typing import Literal
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 
@@ -11,9 +13,17 @@ os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
 
 from starlette.responses import HTMLResponse
 from openai import OpenAI
-from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from mem0 import Memory
+
+from pdf_compressor import (
+    MAX_UPLOAD_BYTES,
+    PdfCompressError,
+    compress_by_level,
+    compress_to_size,
+)
 
 # 2. 所有敏感配置只从环境变量读，代码里不出现任何明文
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
@@ -133,10 +143,61 @@ def healthz():
     return {"status": "ok"}
 
 
+# ================= PDF 压缩工具（页面不鉴权，压缩接口需鉴权） =================
+def _compressed_filename(filename: str | None) -> str:
+    """original.pdf -> original_compressed.pdf"""
+    name = Path(filename or "document.pdf").stem or "document"
+    return f"{name}_compressed.pdf"
+
+
+@app.post("/api/pdf/compress", dependencies=[Depends(verify_token)])
+def compress_pdf(
+    file: UploadFile = File(..., description="待压缩的 PDF 文件"),
+    mode: Literal["size", "quality"] = Form("size", description="size=按体积，quality=按品质"),
+    target_mb: float | None = Form(None, description="目标体积（MB），按体积压缩时必填"),
+    level: Literal["high", "medium", "low"] = Form("medium", description="按品质压缩时的档位"),
+):
+    # 多读 1 字节用于判断是否超限，避免把超大文件整份读进内存
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"文件超过 {MAX_UPLOAD_BYTES // 1024 // 1024}MB 上限",
+        )
+
+    try:
+        if mode == "size":
+            if target_mb is None or target_mb <= 0:
+                raise HTTPException(status_code=422, detail="按体积压缩需要提供大于 0 的目标体积")
+            result = compress_to_size(data, int(target_mb * 1024 * 1024))
+        else:
+            result = compress_by_level(data, level)
+    except PdfCompressError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # 压缩结果直接以字节流返回，服务端不落盘，压缩率等信息走响应头
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(_compressed_filename(file.filename))}",
+        "X-Original-Size": str(len(data)),
+        "X-Compressed-Size": str(len(result.data)),
+        "X-Compress-Mode": result.mode,
+        "X-Compress-Reached": "1" if result.reached else "0",
+        "X-Compress-Dpi": str(result.dpi),
+        "X-Compress-Quality": str(result.quality),
+    }
+    return Response(content=result.data, media_type="application/pdf", headers=headers)
+
+
 # ================= 前端页面（页面本身不鉴权，因为要能被浏览器打开） =================
 @app.get("/")
 def get_index():
     with open(BASE_DIR / "index.html", "r", encoding="utf-8") as f:
+        return HTMLResponse(content=f.read())
+
+
+@app.get("/pdf")
+def get_pdf_tool():
+    with open(BASE_DIR / "pdf_tool.html", "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
 
 
