@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MiaChat 工具箱</title>
+<style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #eef1f6; color: #1f2329; display: flex; flex-direction: column; }
+
+    .topbar { display: flex; align-items: center; gap: 10px; padding: 14px 22px; background: #fff; border-bottom: 1px solid #e3e7ee; }
+    .topbar .logo { width: 28px; height: 28px; border-radius: 6px; background: #2f6bff; color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+    .topbar h1 { font-size: 16px; font-weight: 600; margin: 0; }
+    .topbar .user { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #e8f3ff; color: #2f6bff; }
+    .topbar .logout { font-size: 12px; padding: 5px 10px; border: 1px solid #d8dde6; border-radius: 6px; background: #fff; color: #4b5563; cursor: pointer; font-family: inherit; }
+    .topbar .logout:hover { border-color: #e54545; color: #e54545; }
+
+    .hero { text-align: center; padding: 64px 22px 36px; }
+    .hero h2 { font-size: 30px; margin: 0 0 12px; letter-spacing: .5px; }
+    .hero p { margin: 0; color: #6b7280; font-size: 14px; }
+
+    .entries { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; width: 100%; max-width: 820px; margin: 0 auto; padding: 0 22px 48px; }
+    .entry { display: flex; gap: 16px; align-items: flex-start; padding: 22px; background: #fff; border: 1px solid #e3e7ee; border-radius: 12px; text-decoration: none; color: inherit; transition: .16s; }
+    .entry:hover { border-color: #2f6bff; box-shadow: 0 8px 22px rgba(47, 107, 255, .12); transform: translateY(-3px); }
+    .entry .icon { width: 48px; height: 48px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 24px; flex-shrink: 0; }
+    .entry .icon.chat { background: #e8f3ff; }
+    .entry .icon.pdf { background: #fff1e8; }
+    .entry .body { flex: 1; min-width: 0; }
+    .entry .title { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
+    .entry .desc { font-size: 13px; color: #6b7280; line-height: 1.6; margin: 0 0 10px; }
+    .entry .go { font-size: 13px; font-weight: 600; color: #2f6bff; }
+    .entry:hover .go { text-decoration: underline; }
+
+    .foot { margin-top: auto; padding: 18px 22px 26px; text-align: center; font-size: 12px; color: #9aa1ac; line-height: 1.7; }
+    .foot code { background: #e9edf4; border-radius: 4px; padding: 1px 5px; }
+</style>
+</head>
+<body>
+    <div class="topbar">
+        <div class="logo">M</div>
+        <h1>MiaChat 工具箱</h1>
+        <span class="user" id="userChip" style="display:none"></span>
+        <button class="logout" id="logoutBtn" style="display:none">退出登录</button>
+    </div>
+
+    <div class="hero">
+        <h2>选择要使用的功能</h2>
+        <p></p>
+    </div>
+
+    <div class="entries">
+        <a class="entry" id="chatEntry" href="/chat">
+            <div class="icon chat">💬</div>
+            <div class="body">
+                <p class="title">智能对话</p>
+                <p class="desc">带长期记忆的 AI 助手，聊过的事情它会记住，下次接着聊。</p>
+                <span class="go">进入对话 →</span>
+            </div>
+        </a>
+        <a class="entry" id="pdfEntry" href="/pdf">
+            <div class="icon pdf">📄</div>
+            <div class="body">
+                <p class="title">PDF 文件压缩</p>
+                <p class="desc">按目标体积或按画质档位压缩 PDF，浏览器里预览、压缩后直接下载。</p>
+                <span class="go">进入压缩 →</span>
+            </div>
+        </a>
+    </div>
+
+    <div class="foot">
+
+    </div>
+
+    <script>
+        const userChip = document.getElementById('userChip');
+        const logoutBtn = document.getElementById('logoutBtn');
+
+        // 兼容老链接：?token=xxx 仍然可用，进来后转成登录态
+        const params = new URLSearchParams(location.search);
+        const urlToken = (params.get('token') || '').trim();
+        if (urlToken) {
+            sessionStorage.setItem('token', urlToken);
+            window.history.replaceState(null, '', location.pathname);
+        }
+
+        const token = sessionStorage.getItem('token');
+        if (!token) {
+            // 没登录先去登录页，登录完回到首页
+            window.location.replace('/login?redirect=/');
+        }
+
+        // 校验登录态并显示当前用户
+        (async () => {
+            try {
+                const resp = await fetch('/api/me', { headers: { 'Authorization': 'Bearer ' + token } });
+                if (!resp.ok) throw new Error('unauthorized');
+                const data = await resp.json();
+                sessionStorage.setItem('uid', data.user_id);
+                userChip.textContent = '当前用户：' + data.user_id;
+                userChip.style.display = 'inline-block';
+                logoutBtn.style.display = 'inline-block';
+            } catch (_) {
+                sessionStorage.removeItem('token');
+                sessionStorage.removeItem('uid');
+                window.location.replace('/login?redirect=/');
+            }
+        })();
+
+        logoutBtn.addEventListener('click', async () => {
+            logoutBtn.disabled = true;
+            try {
+                await fetch('/api/logout', {
+                    method: 'POST',
+                    headers: { 'Authorization': 'Bearer ' + sessionStorage.getItem('token') }
+                });
+            } catch (_) { /* 网络异常也要清本地登录态 */ }
+            sessionStorage.removeItem('token');
+            sessionStorage.removeItem('uid');
+            window.location.replace('/login');
+        });
+    </script>
+</body>
+</html>

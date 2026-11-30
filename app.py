@@ -1,5 +1,7 @@
 import os
 import secrets
+import threading
+import time
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -32,6 +34,11 @@ DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip()
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").strip()
 QDRANT_COLLECTION = os.getenv("QDRANT_COLLECTION", "chat_memories").strip()
 MAX_TOKENS = int(os.getenv("MAX_TOKENS", "1024"))
+# 登录账号（第一期固定账号，账号密码都从环境变量读，默认 mia / 0000）
+LOGIN_USERNAME = os.getenv("LOGIN_USERNAME", "mia").strip()
+LOGIN_PASSWORD = os.getenv("LOGIN_PASSWORD", "0000")
+# 登录会话有效期（秒），默认 12 小时
+SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", str(12 * 3600)))
 # 3. 启动即校验（fail fast），缺配置直接报错，不要带着空 Key 跑起来
 if not DEEPSEEK_API_KEY:
     raise RuntimeError("缺少 DEEPSEEK_API_KEY，请在项目根目录 .env 中配置")
@@ -44,8 +51,8 @@ if not AUTH_TOKEN:
 app = FastAPI(title="MiaChat Memory Service")
 
 
-def verify_token(authorization: str | None = Header(default=None)) -> None:
-    """校验请求头 Authorization: Bearer <AUTH_TOKEN>"""
+def verify_token(authorization: str | None = Header(default=None)) -> str:
+    """校验 Authorization: Bearer <AUTH_TOKEN 或 登录会话令牌>，返回令牌原文。"""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=401,
@@ -54,12 +61,52 @@ def verify_token(authorization: str | None = Header(default=None)) -> None:
         )
     token = authorization[len("Bearer "):].strip()
     # 用 compare_digest 做常数时间比较，避免时序攻击
-    if not secrets.compare_digest(token.encode("utf-8"), AUTH_TOKEN.encode("utf-8")):
-        raise HTTPException(
-            status_code=401,
-            detail="Token 无效",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    if secrets.compare_digest(token.encode("utf-8"), AUTH_TOKEN.encode("utf-8")):
+        return token
+    # 不是主令牌，再看是不是登录会话令牌
+    if _session_user(token) is not None:
+        return token
+    raise HTTPException(
+        status_code=401,
+        detail="Token 无效或登录已过期",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+# ================= 登录会话（进程内存储，服务重启需重新登录，第一期够用） =================
+_sessions: dict[str, dict] = {}
+_sessions_lock = threading.Lock()
+
+
+def _create_session(user_id: str) -> str:
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    with _sessions_lock:
+        # 顺手清理过期会话，避免内存一直涨
+        for key in [k for k, v in _sessions.items() if v["expires_at"] <= now]:
+            _sessions.pop(key, None)
+        _sessions[token] = {"user_id": user_id, "expires_at": now + SESSION_TTL_SECONDS}
+    return token
+
+
+def _session_user(token: str) -> str | None:
+    """会话令牌有效则返回用户ID，过期或不存在返回 None。"""
+    if not token:
+        return None
+    now = time.time()
+    with _sessions_lock:
+        item = _sessions.get(token)
+        if item is None:
+            return None
+        if item["expires_at"] <= now:
+            _sessions.pop(token, None)
+            return None
+        return item["user_id"]
+
+
+def _drop_session(token: str) -> None:
+    with _sessions_lock:
+        _sessions.pop(token, None)
 
 
 config = {
@@ -108,6 +155,11 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=4000)
 
 
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
 # ================= 核心接口：聊天（需鉴权） =================
 @app.post("/chat", dependencies=[Depends(verify_token)])
 def chat_with_ai(req: ChatRequest, background_tasks: BackgroundTasks):
@@ -141,6 +193,38 @@ def chat_with_ai(req: ChatRequest, background_tasks: BackgroundTasks):
 @app.get("/healthz", include_in_schema=False)
 def healthz():
     return {"status": "ok"}
+
+
+# ================= 登录接口（第一期固定账号，后续可换成用户表） =================
+@app.post("/api/login")
+def login(req: LoginRequest):
+    username = req.username.strip()
+    ok_user = secrets.compare_digest(username.encode("utf-8"), LOGIN_USERNAME.encode("utf-8"))
+    ok_pass = secrets.compare_digest(req.password.encode("utf-8"), LOGIN_PASSWORD.encode("utf-8"))
+    if not (ok_user and ok_pass):
+        # 不区分“用户不存在”和“密码错误”，避免被枚举账号
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+
+    # 发给浏览器的是会话令牌，不是主 AUTH_TOKEN，泄露了也只影响这一个会话
+    token = _create_session(LOGIN_USERNAME)
+    return {"user_id": LOGIN_USERNAME, "token": token, "expires_in": SESSION_TTL_SECONDS}
+
+
+@app.post("/api/logout")
+def logout(token: str = Depends(verify_token)):
+    _drop_session(token)  # 主令牌本来就不在会话表里，删不到也不影响
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def me(token: str = Depends(verify_token)):
+    """前端用它判断当前是否还处于登录态。"""
+    user_id = _session_user(token)
+    return {
+        "user_id": user_id or LOGIN_USERNAME,
+        "auth": "session" if user_id else "token",
+        "logged_in": user_id is not None,
+    }
 
 
 # ================= PDF 压缩工具（页面不鉴权，压缩接口需鉴权） =================
@@ -189,16 +273,34 @@ def compress_pdf(
 
 
 # ================= 前端页面（页面本身不鉴权，因为要能被浏览器打开） =================
-@app.get("/")
-def get_index():
-    with open(BASE_DIR / "index.html", "r", encoding="utf-8") as f:
+def _render_page(filename: str) -> HTMLResponse:
+    """读取并返回静态页面，避免每个路由重复写 open。"""
+    with open(BASE_DIR / filename, "r", encoding="utf-8") as f:
         return HTMLResponse(content=f.read())
+
+
+@app.get("/")
+def get_home():
+    """首页：只做功能入口，不放任何业务逻辑。"""
+    return _render_page("home.html")
+
+
+@app.get("/login")
+def get_login_page():
+    """登录页。"""
+    return _render_page("login.html")
+
+
+@app.get("/chat")
+def get_chat_page():
+    """聊天页。与 POST /chat 接口同路径但方法不同，互不影响。"""
+    return _render_page("index.html")
 
 
 @app.get("/pdf")
 def get_pdf_tool():
-    with open(BASE_DIR / "pdf_tool.html", "r", encoding="utf-8") as f:
-        return HTMLResponse(content=f.read())
+    """PDF 压缩页。"""
+    return _render_page("pdf_tool.html")
 
 
 if __name__ == "__main__":

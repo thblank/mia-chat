@@ -6,7 +6,9 @@
     <style>
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; margin: 0; display: flex; justify-content: center; height: 100vh; }
         .chat-container { width: 100%; max-width: 600px; background: white; display: flex; flex-direction: column; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
-        .header { background: #007bff; color: white; padding: 15px; text-align: center; font-size: 18px; font-weight: bold; }
+        .header { background: #007bff; color: white; padding: 15px; text-align: center; font-size: 18px; font-weight: bold; position: relative; }
+        .home-link { position: absolute; left: 15px; top: 50%; transform: translateY(-50%); color: #fff; font-size: 12px; font-weight: normal; text-decoration: none; opacity: .85; }
+        .home-link:hover { opacity: 1; text-decoration: underline; }
         .chat-box { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; }
         .message { max-width: 80%; padding: 10px 15px; border-radius: 10px; line-height: 1.5; white-space: pre-wrap; }
         .user-message { align-self: flex-end; background: #007bff; color: white; border-bottom-right-radius: 0; }
@@ -21,8 +23,9 @@
 <body>
     <div class="chat-container">
         <div class="header">
-            MiaChat (DeepSeek + Mem0)
-            <span class="user-label" id="userLabel">正在识别用户...</span>
+            <a class="home-link" href="/">← 首页</a>
+            MiaChat
+            <!--<span class="user-label" id="userLabel">正在识别用户...</span>-->
         </div>
         <div class="chat-box" id="chatBox">
             <div class="message ai-message">你好！今天又是美好的一天</div>
@@ -55,7 +58,8 @@
         let msgSeq = 0;
 
         if (!userId || !token) {
-            appendMessage('未检测到有效的用户身份，请通过 ?uid=你的用户ID&token=接口令牌 访问本页面。', 'ai-message');
+            // 没有登录态就直接去登录页，登录后自动回到聊天页
+            window.location.replace('/login?redirect=/chat');
         }
 
         async function sendMessage() {
@@ -63,7 +67,7 @@
             if (!text) return;
 
             if (!userId || !token) {
-                appendMessage('请先通过 ?uid=用户ID&token=令牌 访问本页面后再发送消息。', 'ai-message');
+                window.location.replace('/login?redirect=/chat');
                 return;
             }
 
@@ -83,7 +87,9 @@
                 });
 
                 if (response.status === 401 || response.status === 403) {
-                    throw new Error('鉴权失败，请检查 token 是否正确或已过期');
+                    sessionStorage.removeItem('token');
+                    window.location.replace('/login?redirect=/chat');
+                    return;
                 }
                 if (!response.ok) {
                     const detail = await response.text();

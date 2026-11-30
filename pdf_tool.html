@@ -15,6 +15,8 @@
     .topbar .status { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #f2f4f8; color: #6b7280; }
     .topbar .status.ok { background: #e8f3ff; color: #2f6bff; }
     .topbar .status.bad { background: #fff1f0; color: #e54545; }
+    .topbar .back { font-size: 12px; color: #4b5563; text-decoration: none; padding: 5px 10px; border: 1px solid #d8dde6; border-radius: 6px; }
+    .topbar .back:hover { border-color: #2f6bff; color: #2f6bff; }
 
     .layout { flex: 1; display: flex; gap: 16px; padding: 16px 22px 22px; min-height: 0; }
 
@@ -90,6 +92,7 @@
 </head>
 <body>
     <div class="topbar">
+        <a class="back" href="/">← 首页</a>
         <div class="logo">PDF</div>
         <h1>文件压缩</h1>
         <span class="sub">按体积 / 按品质两种方式，压缩结果直接下载</span>
@@ -196,12 +199,12 @@
     if (params.has('token')) window.history.replaceState(null, '', location.pathname);
 
     const statusEl = el('tokenStatus');
-    if (token) {
+    if (!token) {
+        // 没有登录态先去登录，登录后回到压缩页
+        window.location.replace('/login?redirect=/pdf');
+    } else {
         statusEl.textContent = '令牌已就绪';
         statusEl.classList.add('ok');
-    } else {
-        statusEl.textContent = '缺少接口令牌';
-        statusEl.classList.add('bad');
     }
 
     let currentFile = null;
@@ -350,6 +353,11 @@
             });
 
             if (!resp.ok) {
+                if (resp.status === 401 || resp.status === 403) {
+                    sessionStorage.removeItem('token');
+                    window.location.replace('/login?redirect=/pdf');
+                    return;
+                }
                 let detail = 'HTTP ' + resp.status;
                 try {
                     const data = await resp.json();

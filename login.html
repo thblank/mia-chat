@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>登录 - MiaChat</title>
+<style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+           font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #eef1f6; color: #1f2329; }
+    .card { width: 360px; max-width: calc(100vw - 32px); background: #fff; border: 1px solid #e3e7ee;
+            border-radius: 14px; padding: 30px 26px 26px; box-shadow: 0 10px 30px rgba(31,35,41,.08); }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 22px; }
+    .brand .logo { width: 34px; height: 34px; border-radius: 9px; background: #2f6bff; color: #fff;
+                   font-size: 15px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+    .brand span { font-size: 17px; font-weight: 600; }
+    h1 { font-size: 14px; font-weight: 500; margin: 0 0 18px; color: #6b7280; }
+    label { display: block; font-size: 13px; color: #4b5563; margin-bottom: 6px; }
+    input { width: 100%; padding: 10px 12px; font-size: 14px; font-family: inherit; border: 1px solid #d8dde6;
+            border-radius: 8px; outline: none; margin-bottom: 14px; background: #fff; color: #1f2329; }
+    input:focus { border-color: #2f6bff; box-shadow: 0 0 0 3px rgba(47,107,255,.12); }
+    button { width: 100%; padding: 11px; border: none; border-radius: 8px; background: #2f6bff; color: #fff;
+             font-size: 14px; font-weight: 600; cursor: pointer; font-family: inherit; }
+    button:hover:not(:disabled) { background: #1f56e0; }
+    button:disabled { background: #b9c6e8; cursor: not-allowed; }
+    .msg { font-size: 13px; min-height: 18px; margin: 10px 0 0; color: #e54545; }
+    .hint { margin-top: 14px; font-size: 12px; color: #9aa1ac; line-height: 1.7; text-align: center; }
+</style>
+</head>
+<body>
+    <form class="card" id="loginForm">
+        <div class="brand">
+            <div class="logo">M</div>
+            <span>MiaChat 工具箱</span>
+        </div>
+
+        <label for="username">用户名</label>
+        <input id="username" type="text" autocomplete="username" placeholder="请输入用户名" required>
+
+        <label for="password">密码</label>
+        <input id="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+
+        <button id="submitBtn" type="submit">登 录</button>
+        <p class="msg" id="msg"></p>
+
+        <p class="hint">第一期固定账号：mia / 0000</p>
+    </form>
+
+<script>
+    // 只允许跳到站内路径，防止 redirect 参数被拿去做跳转钓鱼
+    function safeRedirect() {
+        const target = new URLSearchParams(location.search).get('redirect') || '/';
+        return target.startsWith('/') && !target.startsWith('//') ? target : '/';
+    }
+
+    const msg = document.getElementById('msg');
+    const submitBtn = document.getElementById('submitBtn');
+    const redirect = safeRedirect();
+
+    // 已经有登录态就直接进目标页（顺便校验令牌是否还有效）
+    (async () => {
+        const token = sessionStorage.getItem('token');
+        if (!token) return;
+        try {
+            const resp = await fetch('/api/me', { headers: { 'Authorization': 'Bearer ' + token } });
+            if (resp.ok) {
+                const data = await resp.json();
+                sessionStorage.setItem('uid', data.user_id);
+                location.replace(redirect);
+                return;
+            }
+        } catch (_) { /* 网络异常就留在登录页 */ }
+        sessionStorage.removeItem('token');
+        sessionStorage.removeItem('uid');
+    })();
+
+    document.getElementById('loginForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const username = document.getElementById('username').value.trim();
+        const password = document.getElementById('password').value;
+        if (!username || !password) {
+            msg.textContent = '请输入用户名和密码';
+            return;
+        }
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = '登录中...';
+        msg.textContent = '';
+
+        try {
+            const resp = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            if (!resp.ok) {
+                let detail = '用户名或密码错误';
+                try {
+                    const data = await resp.json();
+                    detail = data.detail || detail;
+                } catch (_) { /* 非 JSON 响应，用默认文案 */ }
+                throw new Error(detail);
+            }
+            const data = await resp.json();
+            // 会话令牌存 sessionStorage，子页面直接复用，不用再拼在 URL 上
+            sessionStorage.setItem('token', data.token);
+            sessionStorage.setItem('uid', data.user_id);
+            location.replace(redirect);
+        } catch (err) {
+            msg.textContent = err.message;
+            submitBtn.disabled = false;
+            submitBtn.textContent = '登 录';
+        }
+    });
+</script>
+</body>
+</html>
