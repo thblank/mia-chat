@@ -1,10 +1,13 @@
+import logging
 import os
 import secrets
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -39,6 +42,52 @@ LOGIN_USERNAME = os.getenv("LOGIN_USERNAME", "mia").strip()
 LOGIN_PASSWORD = os.getenv("LOGIN_PASSWORD", "0000")
 # 登录会话有效期（秒），默认 12 小时
 SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", str(12 * 3600)))
+
+# ================= 记忆（mem0）配置 =================
+# 记忆库落盘目录：用绝对路径，避免换工作目录启动时写到另一个空库里
+QDRANT_PATH = Path(os.getenv("QDRANT_PATH", "").strip() or (BASE_DIR / "my_qdrant_db"))
+# 每个用户检索时注入 prompt 的记忆条数
+MEMORY_TOP_K = int(os.getenv("MEMORY_TOP_K", "3"))
+# 相似度阈值，低于该分数的记忆不注入 prompt，避免带偏回答
+MEMORY_MIN_SCORE = float(os.getenv("MEMORY_MIN_SCORE", "0.35"))
+# 记忆是否走 LLM 抽取：0=直接存原文（零额外 LLM 调用，最省钱也最稳）
+MEMORY_INFER = os.getenv("MEMORY_INFER", "1") == "1"
+# 记忆抽取单独使用的模型，留空则沿用主对话模型
+MEM0_LLM_MODEL = os.getenv("MEM0_LLM_MODEL", "").strip()
+MEM0_LLM_API_KEY = os.getenv("MEM0_LLM_API_KEY", "").strip() or DEEPSEEK_API_KEY
+MEM0_LLM_BASE_URL = os.getenv("MEM0_LLM_BASE_URL", "").strip() or DEEPSEEK_BASE_URL
+MEM0_LLM_MAX_TOKENS = int(os.getenv("MEM0_LLM_MAX_TOKENS", "1024"))
+# 是否把命中的记忆回传前端，默认关闭（记忆属于服务端内部数据，只留日志）
+EXPOSE_MEMORIES = os.getenv("EXPOSE_MEMORIES", "0") == "1"
+
+# 时区：给模型注入“今天几号”，默认东八区
+APP_TIMEZONE = os.getenv("APP_TIMEZONE", "Asia/Shanghai").strip()
+try:
+    APP_TZ = ZoneInfo(APP_TIMEZONE)
+except Exception:  # 系统缺时区库时退回本机时间
+    APP_TZ = None
+# 多轮上下文：每次最多带多少条历史消息
+MAX_HISTORY_MESSAGES = int(os.getenv("MAX_HISTORY_MESSAGES", "12"))
+
+# 小库全量注入：单用户记忆不多时，直接把全部记忆塞进 prompt，
+# 不依赖向量相似度（“我是谁”这类问法和记忆措辞差得很远，检索会直接漏掉）
+MEMORY_FULL_INJECT = os.getenv("MEMORY_FULL_INJECT", "1") == "1"
+MEMORY_INJECT_MAX = int(os.getenv("MEMORY_INJECT_MAX", "30"))
+# 抽取时追加的指令：强制中文，避免中文提问去匹配英文记忆（跨语言相似度极低）
+MEMORY_EXTRACT_PROMPT = os.getenv("MEMORY_EXTRACT_PROMPT", "").strip() or (
+    "所有记忆都必须使用简体中文书写（人名、品牌名等专有名词可保留原文）。"
+    "每条记忆都是脱离上下文也能独立读懂的完整事实句，例如：用户的名字是 Mia。"
+)
+
+logger = logging.getLogger("miachat")
+if not logger.handlers:
+    # 自己带一个输出端，保证记忆写入/命中日志真的能看到（否则被 root 的 WARNING 过滤）
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+    logger.addHandler(_handler)
+logger.setLevel(logging.INFO)
+logger.propagate = False
+
 # 3. 启动即校验（fail fast），缺配置直接报错，不要带着空 Key 跑起来
 if not DEEPSEEK_API_KEY:
     raise RuntimeError("缺少 DEEPSEEK_API_KEY，请在项目根目录 .env 中配置")
@@ -113,9 +162,12 @@ config = {
     "llm": {
         "provider": "openai",
         "config": {
-            "model": DEEPSEEK_MODEL,
-            "api_key": DEEPSEEK_API_KEY,
-            "openai_base_url": DEEPSEEK_BASE_URL,
+            # 记忆抽取可以用更便宜的模型，留空则沿用主对话模型
+            "model": MEM0_LLM_MODEL or DEEPSEEK_MODEL,
+            "api_key": MEM0_LLM_API_KEY,
+            "openai_base_url": MEM0_LLM_BASE_URL,
+            "max_tokens": MEM0_LLM_MAX_TOKENS,
+            "temperature": 0,
         },
     },
     "embedder": {
@@ -130,7 +182,8 @@ config = {
         "config": {
             "embedding_model_dims": 512,
             "collection_name": QDRANT_COLLECTION,
-            "path": "./my_qdrant_db",
+            # 绝对路径：保证任何时候启动都落在同一个库文件上
+            "path": str(QDRANT_PATH),
         },
     },
 }
@@ -138,7 +191,84 @@ config = {
 print("正在初始化记忆系统...")
 m = Memory.from_config(config)
 
+
+# ================= 记忆读写（每个登录用户一份独立记忆，按 user_id 隔离） =================
+def _memory_user_id(user_id: str) -> str:
+    """mem0 的隔离键：登录用户是谁，记忆就归谁。统一小写，避免 Mia/mia 被当成两个人。"""
+    return (user_id or "").strip().lower() or "anonymous"
+
+
+def _search_memories(query: str, user_id: str) -> list[str]:
+    """只检索该用户自己的记忆；低于阈值的直接丢弃。
+
+    mem0 2.x 的 search/get_all 不接受顶层 user_id，必须写成 filters={'user_id': ...}，
+    否则会直接抛 ValueError，表现为“永远检索不到记忆”。
+    """
+    raw = m.search(
+        query,
+        filters={"user_id": user_id},
+        top_k=MEMORY_TOP_K,
+        threshold=MEMORY_MIN_SCORE,
+    )
+
+    items = raw.get("results", []) if isinstance(raw, dict) else (raw or [])
+    memories: list[str] = []
+    for item in items:
+        score = item.get("score") if isinstance(item, dict) else None
+        if score is not None and score < MEMORY_MIN_SCORE:
+            continue
+        text = ((item.get("memory") or "") if isinstance(item, dict) else "").strip()
+        if text:
+            memories.append(text)
+    return memories
+
+
+def _all_memories(user_id: str) -> list[str]:
+    """列出该用户全部记忆（新在前）。条数很少时，这比向量检索可靠得多。"""
+    try:
+        raw = m.get_all(filters={"user_id": user_id}, top_k=MEMORY_INJECT_MAX)
+    except Exception:
+        logger.exception("memory get_all failed user=%s", user_id)
+        return []
+    items = raw.get("results", []) if isinstance(raw, dict) else (raw or [])
+    memories: list[str] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        text = (item.get("memory") or "").strip()
+        if text:
+            memories.append(text)
+    return memories
+
+
+def add_memory_safe(messages: list[dict], user_id: str) -> None:
+    """后台写入记忆：先按配置抽取，失败打日志并降级存原文，保证一定落盘。"""
+    try:
+        result = m.add(
+            messages,
+            user_id=user_id,
+            infer=MEMORY_INFER,
+            prompt=MEMORY_EXTRACT_PROMPT,
+        )
+        added = result.get("results", []) if isinstance(result, dict) else []
+        logger.info("memory saved user=%s events=%s", user_id, len(added))
+    except Exception:
+        logger.exception("memory add failed user=%s, fallback to raw store", user_id)
+        try:
+            m.add(messages, user_id=user_id, infer=False)
+            logger.info("memory saved by fallback user=%s", user_id)
+        except Exception:
+            logger.exception("memory fallback failed user=%s", user_id)
+
+
 client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL)
+
+
+class ChatTurn(BaseModel):
+    """一轮历史消息（前端回传的上下文，不含本轮输入）。"""
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=8000)
 
 
 class ChatRequest(BaseModel):
@@ -153,6 +283,8 @@ class ChatRequest(BaseModel):
         description="业务侧用户ID，例如 user_1001",
     )
     message: str = Field(..., min_length=1, max_length=4000)
+    # 最近几轮对话，前端回传；没有就是单轮（兼容老调用方）
+    history: list[ChatTurn] = Field(default_factory=list, max_length=40)
 
 
 class LoginRequest(BaseModel):
@@ -161,19 +293,57 @@ class LoginRequest(BaseModel):
 
 
 # ================= 核心接口：聊天（需鉴权） =================
+def _build_system_prompt(memories: list[str]) -> str:
+    """把当前时间、记忆和对话规则一起交给模型。
+
+    模型自己拿不到实时时间，不注入就会出现“我无法获取实时日期”。
+    """
+    now = datetime.now(APP_TZ)
+    weekday = "一二三四五六日"[now.weekday()]
+    parts = [
+        "你是一个聪明、真诚的AI助手，默认用简体中文回答。",
+        f"当前时间：{now.year}年{now.month}月{now.day}日 星期{weekday} "
+        f"{now.hour:02d}:{now.minute:02d}（{APP_TIMEZONE}）。",
+        "凡涉及“今天、现在、最近、今年”的问题，一律以这个当前时间为准；"
+        "不要声称你无法获取实时日期，也不要凭训练数据编造日期。",
+        "用户在本轮对话中明确说过的事实（日期、姓名、偏好等）优先于记忆。",
+    ]
+    if memories:
+        parts.append(
+            "以下是你在以往对话中记住的关于该用户的信息（可能过时，冲突时以当前时间和本轮对话为准）："
+        )
+        parts.extend(f"- {mem}" for mem in memories)
+    return "\n".join(parts)
+
+
 @app.post("/chat", dependencies=[Depends(verify_token)])
 def chat_with_ai(req: ChatRequest, background_tasks: BackgroundTasks):
-    results = m.search(req.message, filters={"user_id": req.user_id}, top_k=3)
-    memories = [item["memory"] for item in results.get("results", [])]
-
-    system_prompt = "你是一个聪明的AI助手。"
+    # 登录用户即记忆归属人：mia 的记忆只有 mia 能检索到
+    memory_user = _memory_user_id(req.user_id)
+    memories = _search_memories(req.message, memory_user)
+    if MEMORY_FULL_INJECT:
+        # 把该用户其余记忆也带上：“我是谁”这类问法靠检索基本命中不了
+        for text in _all_memories(memory_user):
+            if text not in memories:
+                memories.append(text)
+        memories = memories[:MEMORY_INJECT_MAX]
     if memories:
-        system_prompt += "\n以下是你记住的关于该用户的信息：\n" + "\n".join(memories)
+        # 记忆内容只记录在服务端日志，不回传前端
+        logger.info("memory inject user=%s count=%d", memory_user, len(memories))
+
+    system_prompt = _build_system_prompt(memories)
+
+    # 多轮上下文：只取最近 N 条，且必须以 user 开头（否则部分模型会拒绝这种 messages 顺序）
+    history = [{"role": turn.role, "content": turn.content} for turn in req.history]
+    history = history[-MAX_HISTORY_MESSAGES:]
+    while history and history[0]["role"] != "user":
+        history.pop(0)
 
     response = client.chat.completions.create(
         model=DEEPSEEK_MODEL,
         messages=[
             {"role": "system", "content": system_prompt},
+            *history,
             {"role": "user", "content": req.message},
         ],
         max_tokens=MAX_TOKENS,
@@ -184,15 +354,52 @@ def chat_with_ai(req: ChatRequest, background_tasks: BackgroundTasks):
         {"role": "user", "content": req.message},
         {"role": "assistant", "content": reply},
     ]
-    background_tasks.add_task(m.add, messages_to_save, user_id=req.user_id)
+    background_tasks.add_task(add_memory_safe, messages_to_save, memory_user)
 
-    return {"reply": reply, "used_memories": memories, "user_id": req.user_id}
+    payload = {"reply": reply, "user_id": req.user_id, "memory_used": len(memories)}
+    if EXPOSE_MEMORIES:
+        payload["used_memories"] = memories
+    return payload
 
 
 # ================= 健康检查（不鉴权，不放任何敏感信息） =================
 @app.get("/healthz", include_in_schema=False)
 def healthz():
     return {"status": "ok"}
+
+
+# ================= 记忆调试接口（鉴权后可查看某用户落盘了什么） =================
+@app.get("/debug/memories", dependencies=[Depends(verify_token)])
+def debug_memories(user_id: str):
+    """排查用：某个用户在库里到底存了哪些记忆、存在哪个文件里。"""
+    memory_user = _memory_user_id(user_id)
+    # get_all 同样只认 filters，顶层 user_id 会报 ValueError
+    raw = m.get_all(filters={"user_id": memory_user}, top_k=200)
+    items = raw.get("results", []) if isinstance(raw, dict) else (raw or [])
+    return {
+        "user_id": memory_user,
+        "collection": QDRANT_COLLECTION,
+        "path": str(QDRANT_PATH),
+        "count": len(items),
+        "memories": [
+            {
+                "memory": item.get("memory"),
+                "created_at": item.get("created_at"),
+                "updated_at": item.get("updated_at"),
+            }
+            for item in items
+            if isinstance(item, dict)
+        ],
+    }
+
+
+@app.delete("/debug/memories", dependencies=[Depends(verify_token)])
+def delete_memories(user_id: str):
+    """清空某个用户的全部记忆（只动他自己那一份，不影响其他用户）。"""
+    memory_user = _memory_user_id(user_id)
+    m.delete_all(user_id=memory_user)
+    logger.info("memory cleared user=%s", memory_user)
+    return {"user_id": memory_user, "cleared": True}
 
 
 # ================= 登录接口（第一期固定账号，后续可换成用户表） =================

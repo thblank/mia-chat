@@ -1,128 +1,350 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-    <meta charset="UTF-8">
-    <title>MiaChat</title>
-    <style>
-        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; margin: 0; display: flex; justify-content: center; height: 100vh; }
-        .chat-container { width: 100%; max-width: 600px; background: white; display: flex; flex-direction: column; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
-        .header { background: #007bff; color: white; padding: 15px; text-align: center; font-size: 18px; font-weight: bold; position: relative; }
-        .home-link { position: absolute; left: 15px; top: 50%; transform: translateY(-50%); color: #fff; font-size: 12px; font-weight: normal; text-decoration: none; opacity: .85; }
-        .home-link:hover { opacity: 1; text-decoration: underline; }
-        .chat-box { flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 15px; }
-        .message { max-width: 80%; padding: 10px 15px; border-radius: 10px; line-height: 1.5; white-space: pre-wrap; }
-        .user-message { align-self: flex-end; background: #007bff; color: white; border-bottom-right-radius: 0; }
-        .ai-message { align-self: flex-start; background: #e4e6eb; color: black; border-bottom-left-radius: 0; }
-        .memory-tag { font-size: 12px; color: #888; margin-top: 5px; font-style: italic; }
-        .input-area { display: flex; padding: 15px; border-top: 1px solid #ddd; }
-        input[type="text"] { flex: 1; padding: 10px; border: 1px solid #ccc; border-radius: 20px; outline: none; }
-        button { padding: 10px 20px; margin-left: 10px; background: #007bff; color: white; border: none; border-radius: 20px; cursor: pointer; }
-        button:hover { background: #0056b3; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MiaChat</title>
+<style>
+    :root {
+        --blue: #2f6bff;
+        --blue-weak: #eef3ff;
+        --text: #1f2329;
+        --text-weak: #8a9099;
+        --border: #e6e8ee;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body { margin: 0; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; color: var(--text); background: #fff; display: flex; flex-direction: column; }
+
+    /* ---------- 顶栏 ---------- */
+    .topbar { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid #f0f1f4; flex-shrink: 0; }
+    .back { font-size: 13px; color: #4b5563; text-decoration: none; }
+    .back:hover { color: var(--blue); }
+    .brand { font-size: 14px; font-weight: 600; }
+    .brand small { font-weight: 400; color: var(--text-weak); font-size: 12px; margin-left: 6px; }
+    .spacer { flex: 1; }
+    .user { font-size: 12px; color: var(--blue); background: var(--blue-weak); padding: 4px 10px; border-radius: 12px; }
+    .logout { font-size: 12px; color: #4b5563; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer; font-family: inherit; }
+    .logout:hover { border-color: #e54545; color: #e54545; }
+
+    /* ---------- 消息区 ---------- */
+    .chat-scroll { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
+    .empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 0 20px 40px; }
+    .empty .logo { font-size: 38px; line-height: 1; }
+    .empty h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: .5px; }
+
+    .chat-list { width: 100%; max-width: 760px; margin: 0 auto; padding: 30px 20px 10px; display: flex; flex-direction: column; gap: 26px; }
+    /* 还没有消息时不占位，保证空态标题真正居中 */
+    .chat-list:empty { display: none; }
+
+    .msg-row { display: flex; flex-direction: column; }
+    .msg-row.user { align-items: flex-end; }
+    .bubble { background: var(--blue-weak); padding: 10px 15px; border-radius: 16px; border-top-right-radius: 6px; max-width: 78%; line-height: 1.75; white-space: pre-wrap; word-break: break-word; font-size: 15px; }
+    .ai-text { font-size: 15px; line-height: 1.9; white-space: pre-wrap; word-break: break-word; }
+    .ai-actions { display: flex; gap: 4px; margin-top: 8px; }
+    .icon-btn { border: none; background: transparent; color: #9aa1ac; cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 6px; font-family: inherit; }
+    .icon-btn:hover { background: #f2f4f8; color: var(--blue); }
+
+    .thinking { display: flex; align-items: center; gap: 5px; color: var(--text-weak); font-size: 14px; }
+    .thinking .dot { width: 5px; height: 5px; border-radius: 50%; background: #b8c0cc; animation: blink 1.2s infinite; }
+    .thinking .dot:nth-child(2) { animation-delay: .2s; }
+    .thinking .dot:nth-child(3) { animation-delay: .4s; }
+    .thinking span:last-child { margin-left: 4px; }
+    @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+
+    /* ---------- 输入区 ---------- */
+    .composer-wrap { padding: 8px 20px 20px; flex-shrink: 0; }
+    .composer { max-width: 760px; margin: 0 auto; border: 1px solid var(--border); border-radius: 20px; padding: 12px 14px 8px; box-shadow: 0 6px 20px rgba(31, 35, 41, .05); transition: border-color .15s, box-shadow .15s; }
+    .composer:focus-within { border-color: #c3d3ff; box-shadow: 0 8px 24px rgba(47, 107, 255, .1); }
+    textarea { width: 100%; border: none; outline: none; resize: none; font-family: inherit; font-size: 15px; line-height: 1.7; color: var(--text); max-height: 180px; background: transparent; padding: 2px 2px 6px; }
+    textarea::placeholder { color: #b6bcc6; }
+    .composer-foot { display: flex; align-items: center; gap: 10px; }
+    .hint { font-size: 12px; color: #b0b7c2; }
+    .send { margin-left: auto; width: 36px; height: 36px; border: none; border-radius: 50%; background: var(--blue); color: #fff; font-size: 17px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background .15s, transform .1s; }
+    .send:hover:not(:disabled) { background: #1f56e0; }
+    .send:active:not(:disabled) { transform: scale(.94); }
+    .send:disabled { background: #cfd9f7; cursor: not-allowed; }
+    .foot-note { max-width: 760px; margin: 10px auto 0; text-align: center; font-size: 11px; color: #bcc2cc; }
+
+    .toast { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); background: rgba(31, 35, 41, .9); color: #fff; font-size: 13px; padding: 8px 16px; border-radius: 8px; opacity: 0; pointer-events: none; transition: .2s; }
+    .toast.show { opacity: 1; }
+
+    @media (max-width: 640px) {
+        .bubble { max-width: 88%; }
+        .empty h2 { font-size: 21px; }
+        .brand small { display: none; }
+    }
+</style>
 </head>
 <body>
-    <div class="chat-container">
-        <div class="header">
-            <a class="home-link" href="/">← 首页</a>
-            MiaChat
-            <!--<span class="user-label" id="userLabel">正在识别用户...</span>-->
-        </div>
-        <div class="chat-box" id="chatBox">
-            <div class="message ai-message">你好！今天又是美好的一天</div>
-        </div>
-        <div class="input-area">
-            <input type="text" id="msgInput" placeholder="输入消息..." onkeypress="if(event.key==='Enter') sendMessage()">
-            <button onclick="sendMessage()">发送</button>
-        </div>
+    <div class="topbar">
+        <a class="back" href="/">← 返回首页</a>
+        <div class="brand">MiaChat<small>DeepSeek + Mem0</small></div>
+        <span class="spacer"></span>
+        <span class="user" id="userLabel">当前用户：-</span>
+        <button class="logout" id="logoutBtn">退出</button>
     </div>
 
-    <script>
-        const chatBox = document.getElementById('chatBox');
-        const msgInput = document.getElementById('msgInput');
-        const userLabel = document.getElementById('userLabel');
+    <div class="chat-scroll" id="chatScroll">
+        <div class="empty" id="emptyState">
+            <div class="logo">🐳</div>
+            <h2>嗨！今天想聊些什么？</h2>
+        </div>
+        <div class="chat-list" id="chatList"></div>
+    </div>
 
-        // 从 URL 读取动态参数：/chat?uid=user_1001&token=xxx
-        const params = new URLSearchParams(window.location.search);
-        const userId = (params.get('uid') || sessionStorage.getItem('uid') || '').trim();
-        const token = (params.get('token') || sessionStorage.getItem('token') || '').trim();
+    <div class="composer-wrap">
+        <div class="composer">
+            <textarea id="msgInput" rows="1" placeholder="给 Mia 发送消息"></textarea>
+            <div class="composer-foot">
+                <span class="hint">Enter 发送 · Shift + Enter 换行</span>
+                <button class="send" id="sendBtn" title="发送" disabled>↑</button>
+            </div>
+        </div>
+        <div class="foot-note">MiaChat 会记住你说过的话，让对话更连贯</div>
+    </div>
 
-        if (userId) sessionStorage.setItem('uid', userId);
-        if (token) sessionStorage.setItem('token', token);
-        // 把 uid/token 从地址栏和浏览器历史里抹掉，防止泄漏
-        if (params.has('uid') || params.has('token')) {
-            window.history.replaceState(null, '', window.location.pathname);
+    <div class="toast" id="toast"></div>
+
+<script>
+    const chatScroll = document.getElementById('chatScroll');
+    const chatList = document.getElementById('chatList');
+    const emptyState = document.getElementById('emptyState');
+    const msgInput = document.getElementById('msgInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const userLabel = document.getElementById('userLabel');
+    const logoutBtn = document.getElementById('logoutBtn');
+    const toastEl = document.getElementById('toast');
+
+    // 登录态：URL 参数优先（兼容老链接），其次 sessionStorage
+    const params = new URLSearchParams(window.location.search);
+    const userId = (params.get('uid') || sessionStorage.getItem('uid') || '').trim();
+    const token = (params.get('token') || sessionStorage.getItem('token') || '').trim();
+    if (userId) sessionStorage.setItem('uid', userId);
+    if (token) sessionStorage.setItem('token', token);
+    // 把 uid/token 从地址栏和浏览器历史里抹掉，防止泄漏
+    if (params.has('uid') || params.has('token')) {
+        window.history.replaceState(null, '', window.location.pathname);
+    }
+
+    if (!userId || !token) {
+        // 没有登录态就去登录页，登录后自动回到聊天页
+        window.location.replace('/login?redirect=/chat');
+    }
+
+    userLabel.textContent = '当前用户：' + (userId || '-');
+
+    let msgSeq = 0;
+    let busy = false;
+    let lastUserText = '';
+    // 本轮对话的上下文，只存在内存里，刷新页面即清空
+    const history = [];
+    const HISTORY_SEND = 10;   // 每次最多带 10 条历史（5 轮问答）
+    const HISTORY_KEEP = 40;   // 本地最多留 40 条，防止无限增长
+
+    function toast(text, ms = 1800) {
+        toastEl.textContent = text;
+        toastEl.classList.add('show');
+        clearTimeout(toast.timer);
+        toast.timer = setTimeout(() => toastEl.classList.remove('show'), ms);
+    }
+
+    function scrollToBottom() {
+        chatScroll.scrollTop = chatScroll.scrollHeight;
+    }
+
+    function hideEmptyState() {
+        emptyState.style.display = 'none';
+    }
+
+    function appendUserMessage(text) {
+        const row = document.createElement('div');
+        row.className = 'msg-row user';
+        row.id = 'msg-' + (++msgSeq);
+
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        bubble.textContent = text;
+
+        row.appendChild(bubble);
+        chatList.appendChild(row);
+        scrollToBottom();
+        return row;
+    }
+
+    function appendAiMessage(text, allowRegenerate) {
+        const row = document.createElement('div');
+        row.className = 'msg-row ai';
+        row.id = 'msg-' + (++msgSeq);
+
+        const body = document.createElement('div');
+        body.className = 'ai-text';
+        body.textContent = text;
+        row.appendChild(body);
+
+        const actions = document.createElement('div');
+        actions.className = 'ai-actions';
+
+        const copyBtn = document.createElement('button');
+        copyBtn.className = 'icon-btn';
+        copyBtn.textContent = '复制';
+        copyBtn.addEventListener('click', () => copyText(text));
+        actions.appendChild(copyBtn);
+
+        if (allowRegenerate) {
+            const regenBtn = document.createElement('button');
+            regenBtn.className = 'icon-btn';
+            regenBtn.textContent = '重新生成';
+            regenBtn.addEventListener('click', () => {
+                if (lastUserText) sendMessage(lastUserText, true);
+            });
+            actions.appendChild(regenBtn);
         }
 
-        userLabel.textContent = userId ? '当前用户：' + userId : '未识别到用户';
+        row.appendChild(actions);
+        chatList.appendChild(row);
+        scrollToBottom();
+        return row;
+    }
 
-        let msgSeq = 0;
+    function appendThinking() {
+        const row = document.createElement('div');
+        row.className = 'msg-row ai';
 
+        const wrap = document.createElement('div');
+        wrap.className = 'thinking';
+        for (let i = 0; i < 3; i++) {
+            const dot = document.createElement('span');
+            dot.className = 'dot';
+            wrap.appendChild(dot);
+        }
+        const label = document.createElement('span');
+        label.textContent = '思考中';
+        wrap.appendChild(label);
+
+        row.appendChild(wrap);
+        chatList.appendChild(row);
+        scrollToBottom();
+        return row;
+    }
+
+    async function copyText(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+            toast('已复制');
+        } catch (_) {
+            toast('复制失败，请手动选择文本');
+        }
+    }
+
+    function autoGrow() {
+        msgInput.style.height = 'auto';
+        msgInput.style.height = Math.min(msgInput.scrollHeight, 180) + 'px';
+    }
+
+    function updateSendState() {
+        sendBtn.disabled = busy || msgInput.value.trim().length === 0;
+    }
+
+    async function sendMessage(presetText, isRegenerate) {
+        if (busy) return;
+        const text = (presetText === undefined ? msgInput.value : presetText).trim();
+        if (!text) return;
         if (!userId || !token) {
-            // 没有登录态就直接去登录页，登录后自动回到聊天页
             window.location.replace('/login?redirect=/chat');
+            return;
         }
 
-        async function sendMessage() {
-            const text = msgInput.value.trim();
-            if (!text) return;
+        busy = true;
+        sendBtn.disabled = true;
+        if (presetText === undefined) {
+            msgInput.value = '';
+            autoGrow();
+        }
 
-            if (!userId || !token) {
+        // 重新生成时最后一条历史是上一版回答，先剔掉，避免把旧答案重新喂给模型
+        const past = (isRegenerate && history.length && history[history.length - 1].role === 'assistant')
+            ? history.slice(0, -1)
+            : history.slice();
+
+        hideEmptyState();
+        // 重新生成不再重复插一条用户气泡
+        if (!isRegenerate) appendUserMessage(text);
+        lastUserText = text;
+        const thinkingRow = appendThinking();
+
+        try {
+            const response = await fetch('/chat', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': 'Bearer ' + token
+                },
+                body: JSON.stringify({
+                    user_id: userId,
+                    message: text,
+                    history: past.slice(-HISTORY_SEND)
+                })
+            });
+
+            if (response.status === 401 || response.status === 403) {
+                sessionStorage.removeItem('token');
                 window.location.replace('/login?redirect=/chat');
                 return;
             }
-
-            appendMessage(text, 'user-message');
-            msgInput.value = '';
-
-            const loadingEl = appendMessage('思考中...', 'ai-message');
-
-            try {
-                const response = await fetch('/chat', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'Authorization': 'Bearer ' + token
-                    },
-                    body: JSON.stringify({ user_id: userId, message: text })
-                });
-
-                if (response.status === 401 || response.status === 403) {
-                    sessionStorage.removeItem('token');
-                    window.location.replace('/login?redirect=/chat');
-                    return;
-                }
-                if (!response.ok) {
-                    const detail = await response.text();
-                    throw new Error('HTTP ' + response.status + ' ' + detail);
-                }
-
-                const data = await response.json();
-                loadingEl.innerText = data.reply;
-
-                if (data.used_memories && data.used_memories.length > 0) {
-                    const memDiv = document.createElement('div');
-                    memDiv.className = 'memory-tag';
-                    memDiv.innerText = "💡 触发记忆：" + data.used_memories.join(" | ");
-                    loadingEl.appendChild(memDiv);
-                }
-
-            } catch (error) {
-                loadingEl.innerText = '请求失败：' + error.message;
-                console.error(error);
-            } finally {
-                chatBox.scrollTop = chatBox.scrollHeight;
+            if (!response.ok) {
+                const detail = await response.text();
+                throw new Error('HTTP ' + response.status + ' ' + detail);
             }
-        }
 
-        function appendMessage(text, className) {
-            const div = document.createElement('div');
-            div.id = 'msg-' + (++msgSeq);
-            div.className = 'message ' + className;
-            div.innerText = text;
-            chatBox.appendChild(div);
-            chatBox.scrollTop = chatBox.scrollHeight;
-            return div;
+            const data = await response.json();
+            thinkingRow.remove();
+            const reply = data.reply || '（服务端没有返回内容）';
+            appendAiMessage(reply, true);
+            // 成功的这一轮才进上下文，失败的请求不留脏历史
+            if (!isRegenerate) history.push({ role: 'user', content: text });
+            history.push({ role: 'assistant', content: reply });
+            if (history.length > HISTORY_KEEP) history.splice(0, history.length - HISTORY_KEEP);
+        } catch (error) {
+            thinkingRow.remove();
+            appendAiMessage('请求失败：' + error.message, false);
+            console.error(error);
+        } finally {
+            busy = false;
+            updateSendState();
+            msgInput.focus();
         }
-    </script>
+    }
+
+    msgInput.addEventListener('input', () => {
+        autoGrow();
+        updateSendState();
+    });
+
+    msgInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            sendMessage();
+        }
+    });
+
+    sendBtn.addEventListener('click', () => sendMessage());
+
+    logoutBtn.addEventListener('click', async () => {
+        logoutBtn.disabled = true;
+        try {
+            await fetch('/api/logout', {
+                method: 'POST',
+                headers: { 'Authorization': 'Bearer ' + sessionStorage.getItem('token') }
+            });
+        } catch (_) { /* 网络异常也要清本地登录态 */ }
+        sessionStorage.removeItem('token');
+        sessionStorage.removeItem('uid');
+        window.location.replace('/login');
+    });
+
+    updateSendState();
+    msgInput.focus();
+</script>
 </body>
 </html>
