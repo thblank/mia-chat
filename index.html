@@ -40,7 +40,25 @@
     .msg-row { display: flex; flex-direction: column; }
     .msg-row.user { align-items: flex-end; }
     .bubble { background: var(--blue-weak); padding: 10px 15px; border-radius: 16px; border-top-right-radius: 6px; max-width: 78%; line-height: 1.75; white-space: pre-wrap; word-break: break-word; font-size: 15px; }
-    .ai-text { font-size: 15px; line-height: 1.9; white-space: pre-wrap; word-break: break-word; }
+    .ai-text { font-size: 15px; line-height: 1.85; word-break: break-word; }
+    /* 模型输出的是 Markdown，渲染后由块元素掌控间距，不再用 pre-wrap */
+    .ai-text > :first-child { margin-top: 0; }
+    .ai-text > :last-child { margin-bottom: 0; }
+    .ai-text p { margin: 0 0 10px; }
+    .ai-text h3, .ai-text h4, .ai-text h5, .ai-text h6 { margin: 16px 0 8px; font-weight: 600; line-height: 1.5; }
+    .ai-text h3 { font-size: 17px; }
+    .ai-text h4 { font-size: 16px; }
+    .ai-text h5, .ai-text h6 { font-size: 15px; }
+    .ai-text ul, .ai-text ol { margin: 0 0 10px; padding-left: 24px; }
+    .ai-text li { margin: 4px 0; }
+    .ai-text code { background: #f2f4f8; border-radius: 4px; padding: 1px 5px; font-family: Consolas, 'Courier New', monospace; font-size: 13px; color: #c7254e; }
+    .ai-text pre { background: #f7f8fa; border: 1px solid #eef0f4; border-radius: 8px; padding: 12px 14px; margin: 0 0 10px; overflow-x: auto; }
+    .ai-text pre code { background: transparent; padding: 0; color: #1f2329; white-space: pre; font-size: 13px; line-height: 1.6; }
+    .ai-text blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 3px solid #dde3ee; color: #5c6472; }
+    .ai-text hr { border: none; border-top: 1px solid #eef0f4; margin: 16px 0; }
+    .ai-text strong { font-weight: 600; }
+    .ai-text a { color: var(--blue); text-decoration: none; }
+    .ai-text a:hover { text-decoration: underline; }
     .ai-actions { display: flex; gap: 4px; margin-top: 8px; }
     .icon-btn { border: none; background: transparent; color: #9aa1ac; cursor: pointer; font-size: 13px; padding: 4px 8px; border-radius: 6px; font-family: inherit; }
     .icon-btn:hover { background: #f2f4f8; color: var(--blue); }
@@ -157,6 +175,136 @@
         emptyState.style.display = 'none';
     }
 
+    // ---------- 轻量 Markdown 渲染 ----------
+    // 模型回复天然带 Markdown。只支持聊天里真正常用的几种语法，不引外部库，保证离线可用。
+    // 所有文本先转义再拼标签，用户复制走的仍是原始 Markdown。
+    function escapeHtml(value) {
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+    }
+
+    // 行内标记。行内代码先用占位符挡一下，免得里面的 * 被当成加粗
+    function renderInline(raw) {
+        const codes = [];
+        let text = escapeHtml(raw).replace(/`([^`]+)`/g, (_, code) => {
+            codes.push(code);
+            return '\u0000' + (codes.length - 1) + '\u0000';
+        });
+
+        text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+        text = text.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+        // 斜体要求 * 紧贴文字，避免把 "2 * 3" 这种当成斜体
+        text = text.replace(/(^|[^*])\*(\S(?:[^*]*\S)?)\*/g, '$1<em>$2</em>');
+        text = text.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+            '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+
+        return text.replace(/\u0000(\d+)\u0000/g, (_, index) => '<code>' + codes[Number(index)] + '</code>');
+    }
+
+    const BLOCK_START = [
+        /^\s*```/,                        // 代码块
+        /^\s{0,3}#{1,6}\s+/,              // 标题
+        /^\s{0,3}([-*_])\s*(\1\s*){2,}$/, // 分割线
+        /^\s{0,3}>\s?/,                   // 引用
+        /^\s*([-*+]|\d+[.)])\s+/         // 列表
+    ];
+
+    function isBlockStart(line) {
+        return BLOCK_START.some(pattern => pattern.test(line));
+    }
+
+    function renderMarkdown(raw) {
+        const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
+        const html = [];
+        let i = 0;
+
+        while (i < lines.length) {
+            const line = lines[i];
+
+            // 代码块：```lang ... ```
+            if (/^\s*```/.test(line)) {
+                const lang = line.replace(/^\s*```/, '').trim();
+                const buf = [];
+                i++;
+                while (i < lines.length && !/^\s*```/.test(lines[i])) {
+                    buf.push(lines[i]);
+                    i++;
+                }
+                i++;    // 跳过收尾的 ```
+                html.push('<pre' + (lang ? ' data-lang="' + escapeHtml(lang) + '"' : '') +
+                    '><code>' + escapeHtml(buf.join('\n')) + '</code></pre>');
+                continue;
+            }
+
+            // 标题：聊天里 # 直接渲染会太突兀，整体降两级
+            const heading = line.match(/^\s{0,3}(#{1,6})\s+(.*)$/);
+            if (heading) {
+                const level = Math.min(heading[1].length + 2, 6);
+                html.push('<h' + level + '>' + renderInline(heading[2]) + '</h' + level + '>');
+                i++;
+                continue;
+            }
+
+            if (/^\s{0,3}([-*_])\s*(\1\s*){2,}$/.test(line)) {
+                html.push('<hr>');
+                i++;
+                continue;
+            }
+
+            // 引用：整段丢回渲染器，保留块内结构
+            if (/^\s{0,3}>\s?/.test(line)) {
+                const buf = [];
+                while (i < lines.length && /^\s{0,3}>\s?/.test(lines[i])) {
+                    buf.push(lines[i].replace(/^\s{0,3}>\s?/, ''));
+                    i++;
+                }
+                html.push('<blockquote>' + renderMarkdown(buf.join('\n')) + '</blockquote>');
+                continue;
+            }
+
+            // 无序列表
+            if (/^\s*[-*+]\s+/.test(line)) {
+                const items = [];
+                while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+                    items.push('<li>' + renderInline(lines[i].replace(/^\s*[-*+]\s+/, '')) + '</li>');
+                    i++;
+                }
+                html.push('<ul>' + items.join('') + '</ul>');
+                continue;
+            }
+
+            // 有序列表
+            if (/^\s*\d+[.)]\s+/.test(line)) {
+                const start = Number((line.match(/^\s*(\d+)/) || [])[1] || 1);
+                const items = [];
+                while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+                    items.push('<li>' + renderInline(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>');
+                    i++;
+                }
+                html.push('<ol' + (start !== 1 ? ' start="' + start + '"' : '') + '>' + items.join('') + '</ol>');
+                continue;
+            }
+
+            if (!line.trim()) {
+                i++;
+                continue;
+            }
+
+            // 普通段落：连续的普通行合成一段，段内换行保留成 <br>
+            const buf = [];
+            while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i])) {
+                buf.push(lines[i]);
+                i++;
+            }
+            html.push('<p>' + buf.map(renderInline).join('<br>') + '</p>');
+        }
+
+        return html.join('');
+    }
+
     function appendUserMessage(text) {
         const row = document.createElement('div');
         row.className = 'msg-row user';
@@ -179,7 +327,8 @@
 
         const body = document.createElement('div');
         body.className = 'ai-text';
-        body.textContent = text;
+        // 渲染成 HTML；文本都已转义，只有我们生成的标签会生效
+        body.innerHTML = renderMarkdown(text);
         row.appendChild(body);
 
         const actions = document.createElement('div');

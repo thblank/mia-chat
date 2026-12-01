@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -23,12 +24,18 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 from mem0 import Memory
 
+import ocr
+import ocr_cloud
 from pdf_compressor import (
     MAX_UPLOAD_BYTES,
     PdfCompressError,
     compress_by_level,
     compress_to_size,
 )
+from pdf_to_ppt import PdfToPptError, convert_to_ppt
+from pdf_to_word import PdfToWordError, convert_to_word
+from pdf_split import PdfSplitError, pack_zip, split_pdf
+from pdf_merge import PdfMergeError, merge_pdfs
 
 # 2. 所有敏感配置只从环境变量读，代码里不出现任何明文
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
@@ -441,6 +448,25 @@ def _compressed_filename(filename: str | None) -> str:
     return f"{name}_compressed.pdf"
 
 
+def _ppt_filename(filename: str | None) -> str:
+    """original.pdf -> original.pptx"""
+    name = Path(filename or "document.pdf").stem or "document"
+    return f"{name}.pptx"
+
+
+def _word_filename(filename: str | None) -> str:
+    """original.pdf -> original.docx"""
+    name = Path(filename or "document.pdf").stem or "document"
+    return f"{name}.docx"
+
+
+def _safe_basename(name: str | None, fallback: str) -> str:
+    """输出名清洗：去掉路径分隔符和 Windows 非法字符。"""
+    raw = (name or "").strip() or fallback
+    raw = re.sub(r'[\\/:*?"<>|\r\n\t]', "_", raw)
+    return raw[:80] or fallback
+
+
 @app.post("/api/pdf/compress", dependencies=[Depends(verify_token)])
 def compress_pdf(
     file: UploadFile = File(..., description="待压缩的 PDF 文件"),
@@ -479,11 +505,213 @@ def compress_pdf(
     return Response(content=result.data, media_type="application/pdf", headers=headers)
 
 
+@app.post("/api/pdf/to-ppt", dependencies=[Depends(verify_token)])
+def pdf_to_ppt(
+    file: UploadFile = File(..., description="待转换的 PDF 文件"),
+    level: Literal["high", "medium", "low"] = Form("medium", description="图片质量档位"),
+    page_from: int | None = Form(None, description="起始页（1 起，含）"),
+    page_to: int | None = Form(None, description="结束页（含）"),
+):
+    # 多读 1 字节用于判断是否超限，避免把超大文件整份读进内存
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"文件超过 {MAX_UPLOAD_BYTES // 1024 // 1024}MB 上限",
+        )
+
+    try:
+        result = convert_to_ppt(data, level=level, page_from=page_from, page_to=page_to)
+    except PdfToPptError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    # 结果直接以字节流返回，服务端不落盘；页数/体积走响应头给前端展示
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(_ppt_filename(file.filename))}",
+        "X-Ppt-Pages": str(result.pages),
+        "X-Ppt-Size": str(len(result.data)),
+        "X-Pdf-Size": str(len(data)),
+        "X-Ppt-Dpi": str(result.dpi),
+        "X-Ppt-Quality": str(result.quality),
+    }
+    return Response(
+        content=result.data,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        headers=headers,
+    )
+
+
+@app.post("/api/pdf/to-word", dependencies=[Depends(verify_token)])
+def pdf_to_word(
+    file: UploadFile = File(..., description="待转换的 PDF 文件"),
+    include_images: bool = Form(True, description="是否把页面里的图片一起带进 Word"),
+    ocr_engine: Literal["off", "local", "ai"] = Form(
+        "off",
+        description="图片文字识别方式：off=不识别，local=本机免费 OCR，ai=DeepSeek 云端识别（按页计费）",
+    ),
+):
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"文件超过 {MAX_UPLOAD_BYTES // 1024 // 1024}MB 上限",
+        )
+
+    try:
+        result = convert_to_word(data, include_images=include_images, ocr_engine=ocr_engine)
+    except PdfToWordError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(_word_filename(file.filename))}",
+        "X-Word-Pages": str(result.pages),
+        "X-Word-Paragraphs": str(result.paragraphs),
+        "X-Word-Images": str(result.images),
+        "X-Word-Ocr-Pages": str(result.ocr_pages),
+        "X-Word-Ocr-Blocks": str(result.ocr_blocks),
+        "X-Word-Cloud-Pages": str(result.cloud_pages),
+        "X-Word-Size": str(len(result.data)),
+        "X-Pdf-Size": str(len(data)),
+    }
+    return Response(
+        content=result.data,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers=headers,
+    )
+
+
+@app.get("/api/pdf/ocr", dependencies=[Depends(verify_token)])
+def ocr_status():
+    """告诉前端两个识别引擎各自能不能用，不能用时把原因一并带回，避免白转一车。"""
+    local_ok, local_reason = ocr.available()
+    cloud_ok, cloud_reason = ocr_cloud.available()
+    return {
+        # 旧字段保留：早期前端只关心本机 OCR
+        "available": local_ok,
+        "reason": local_reason,
+        "local": {"available": local_ok, "reason": local_reason},
+        "cloud": {"available": cloud_ok, "reason": cloud_reason},
+    }
+
+
+@app.post("/api/pdf/split", dependencies=[Depends(verify_token)])
+def split_pdf_api(
+    file: UploadFile = File(..., description="待拆分的 PDF 文件"),
+    mode: Literal["fixed", "range", "equal", "bookmark"] = Form("fixed", description="拆分方式"),
+    pages_per_file: int = Form(1, description="按固定页数拆分时每份多少页"),
+    ranges: str = Form("", description="自定义范围，例如 1-3,5,7-9"),
+    parts: int = Form(2, description="均分成几份"),
+    page_from: int = Form(0, description="只拆分这个范围内的页，0=从第 1 页"),
+    page_to: int = Form(0, description="0=到最后一页"),
+):
+    data = file.file.read(MAX_UPLOAD_BYTES + 1)
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"文件超过 {MAX_UPLOAD_BYTES // 1024 // 1024}MB 上限",
+        )
+
+    stem = Path(file.filename or "document.pdf").stem or "document"
+    try:
+        split_parts = split_pdf(
+            data,
+            stem=stem,
+            mode=mode,
+            pages_per_file=pages_per_file,
+            ranges=ranges,
+            parts=parts,
+            page_from=page_from or None,
+            page_to=page_to or None,
+        )
+        # 拆出来可能是几十个文件，浏览器只能一次下一个，统一打包 zip
+        archive = pack_zip(split_parts)
+    except PdfSplitError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    zip_stem = _safe_basename(stem + "_split", "split")
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(zip_stem + '.zip')}",
+        "X-Split-Parts": str(len(split_parts)),
+        "X-Split-Pages": str(max(part.page_to for part in split_parts)),
+        "X-Zip-Size": str(len(archive)),
+        "X-Pdf-Size": str(len(data)),
+    }
+    return Response(content=archive, media_type="application/zip", headers=headers)
+
+
+@app.post("/api/pdf/merge", dependencies=[Depends(verify_token)])
+def merge_pdf_api(
+    files: list[UploadFile] = File(..., description="按顺序合并的 PDF 文件"),
+    page_from: list[int] = Form(default=[], description="每份的起始页，0=从头"),
+    page_to: list[int] = Form(default=[], description="每份的结束页，0=到末尾"),
+    filename: str = Form("合并文档", description="输出文件名（不含扩展名）"),
+):
+    if not files:
+        raise HTTPException(status_code=400, detail="请至少上传一份 PDF")
+
+    items: list[tuple[bytes, int | None, int | None]] = []
+    for index, item in enumerate(files):
+        data = item.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(data) > MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"第 {index + 1} 份文件超过 {MAX_UPLOAD_BYTES // 1024 // 1024}MB 上限",
+            )
+        start = page_from[index] if index < len(page_from) else 0
+        end = page_to[index] if index < len(page_to) else 0
+        items.append((data, start or None, end or None))
+
+    try:
+        result = merge_pdfs(items)
+    except PdfMergeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    stem = _safe_basename(filename, "merged")
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(stem + '.pdf')}",
+        "X-Merge-Files": str(result.files),
+        "X-Merge-Pages": str(result.pages),
+        "X-Merge-Size": str(len(result.data)),
+    }
+    return Response(content=result.data, media_type="application/pdf", headers=headers)
+
+
 # ================= 前端页面（页面本身不鉴权，因为要能被浏览器打开） =================
+# 站点图标：Mia 让人想到「喵」，画一只猫。
+# 浏览器打开任意页面都会自动请求 /favicon.ico，所以两个路径指向同一张图；
+# 页面里的 <link> 由 _render_page 统一注入，不必每个 html 各写一份。
+FAVICON_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">'
+    b'<rect width="32" height="32" rx="8" fill="#2f6bff"/>'
+    # 两只尖耳，和圆脸同为白色，拼出猫头剪影
+    b'<path d="M9.2 15.5V7.4l6.4 4.2zM22.8 15.5V7.4l-6.4 4.2z" fill="#fff"/>'
+    b'<circle cx="16" cy="17.5" r="8" fill="#fff"/>'
+    b'<circle cx="12.9" cy="16.4" r="1.6" fill="#2f6bff"/>'
+    b'<circle cx="19.1" cy="16.4" r="1.6" fill="#2f6bff"/>'
+    b'</svg>'
+)
+FAVICON_LINK = '<link rel="icon" href="/favicon.svg" type="image/svg+xml">'
+
+
+@app.get("/favicon.svg")
+@app.get("/favicon.ico")
+def favicon():
+    """站点图标。不鉴权，否则浏览器标签页上根本拿不到。"""
+    return Response(
+        content=FAVICON_SVG,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
 def _render_page(filename: str) -> HTMLResponse:
     """读取并返回静态页面，避免每个路由重复写 open。"""
     with open(BASE_DIR / filename, "r", encoding="utf-8") as f:
-        return HTMLResponse(content=f.read())
+        html = f.read()
+    # 统一注入图标链接，不用逐页改 html
+    if "</head>" in html:
+        html = html.replace("</head>", f"{FAVICON_LINK}</head>", 1)
+    return HTMLResponse(content=html)
 
 
 @app.get("/")
@@ -508,6 +736,30 @@ def get_chat_page():
 def get_pdf_tool():
     """PDF 压缩页。"""
     return _render_page("pdf_tool.html")
+
+
+@app.get("/pdf2ppt")
+def get_pdf2ppt_tool():
+    """PDF 转 PPT 页。"""
+    return _render_page("pdf2ppt.html")
+
+
+@app.get("/pdf2word")
+def get_pdf2word_tool():
+    """PDF 转 Word 页。"""
+    return _render_page("pdf2word.html")
+
+
+@app.get("/pdfsplit")
+def get_pdfsplit_tool():
+    """PDF 拆分页。"""
+    return _render_page("pdfsplit.html")
+
+
+@app.get("/pdfmerge")
+def get_pdfmerge_tool():
+    """PDF 合并页。"""
+    return _render_page("pdfmerge.html")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PDF 转 Word</title>
+<style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #eef1f6; color: #1f2329; height: 100vh; display: flex; flex-direction: column; }
+
+    .topbar { display: flex; align-items: center; gap: 10px; padding: 14px 22px; background: #fff; border-bottom: 1px solid #e3e7ee; }
+    .topbar .logo { width: 28px; height: 28px; border-radius: 6px; background: #2b579a; color: #fff; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+    .topbar h1 { font-size: 16px; font-weight: 600; margin: 0; }
+    .topbar .sub { font-size: 12px; color: #8a9099; margin-left: 4px; }
+    .topbar .status { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #f2f4f8; color: #6b7280; }
+    .topbar .status.ok { background: #e8f3ff; color: #2f6bff; }
+    .topbar .back { font-size: 12px; color: #4b5563; text-decoration: none; padding: 5px 10px; border: 1px solid #d8dde6; border-radius: 6px; }
+    .topbar .back:hover { border-color: #2f6bff; color: #2f6bff; }
+
+    .app { flex: 1; display: flex; min-height: 0; }
+    .sidebar { width: 208px; flex-shrink: 0; background: #fff; border-right: 1px solid #e3e7ee; padding: 14px 12px; overflow-y: auto; }
+    .nav { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; font-size: 13px; color: #4b5563; text-decoration: none; margin-bottom: 4px; }
+    .nav .dot { width: 24px; height: 24px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: #f2f4f8; color: #6b7280; flex-shrink: 0; }
+    .nav:hover { background: #f7faff; color: #2f6bff; }
+    .nav.active { background: #eef3fb; color: #2b579a; font-weight: 600; }
+    .nav.active .dot { background: #2b579a; color: #fff; }
+
+    .layout { flex: 1; display: flex; gap: 16px; padding: 16px 22px 22px; min-width: 0; }
+
+    .stage { flex: 1; min-width: 0; background: #fff; border-radius: 10px; border: 1px solid #e3e7ee; display: flex; flex-direction: column; overflow: hidden; }
+    .filebar { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid #f0f2f6; font-size: 13px; }
+    .filebar .name { font-weight: 600; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .filebar .size { color: #8a9099; }
+    .filebar .pages { font-size: 12px; padding: 3px 8px; border-radius: 10px; background: #f2f4f8; color: #6b7280; display: none; }
+    .filebar .spacer { flex: 1; }
+    .link-btn { border: 1px solid #d8dde6; background: #fff; color: #4b5563; font-size: 12px; padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+    .link-btn:hover { border-color: #2f6bff; color: #2f6bff; }
+
+    .dropzone { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; margin: 16px; border: 2px dashed #cfd6e4; border-radius: 10px; color: #8a9099; cursor: pointer; transition: .15s; text-align: center; padding: 20px; }
+    .dropzone:hover, .dropzone.dragover { border-color: #2b579a; background: #f7faff; color: #2b579a; }
+    .dropzone .icon { font-size: 40px; line-height: 1; }
+    .dropzone .tip { font-size: 13px; }
+    .dropzone .hint { font-size: 12px; color: #aab1bd; }
+
+    .preview-wrap { flex: 1; display: none; padding: 0 16px 16px; min-height: 0; }
+    .preview-wrap iframe { width: 100%; height: 100%; border: 1px solid #eef0f4; border-radius: 8px; background: #f7f8fa; }
+
+    .panel { width: 320px; flex-shrink: 0; background: #fff; border-radius: 10px; border: 1px solid #e3e7ee; display: flex; flex-direction: column; }
+    .panel-body { flex: 1; overflow-y: auto; padding: 18px; }
+    .panel-title { font-size: 13px; font-weight: 600; color: #8a9099; margin: 0 0 10px; letter-spacing: .5px; }
+    .field { margin-bottom: 18px; }
+    .field label { display: block; font-size: 13px; color: #4b5563; margin-bottom: 6px; }
+    select { width: 100%; font-family: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid #d8dde6; border-radius: 6px; outline: none; background: #fff; color: #1f2329; }
+    select:disabled { background: #f6f7fa; color: #6b7280; }
+    .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #4b5563; cursor: pointer; padding: 8px 0; }
+    .check input { accent-color: #2b579a; margin: 0; }
+    .check.disabled { color: #b6bcc6; cursor: not-allowed; }
+    .field .hint { font-size: 12px; line-height: 1.6; color: #8a9099; margin-top: 4px; }
+    .field .hint.warn { color: #c2410c; }
+    .tip { font-size: 12px; line-height: 1.7; color: #8a9099; background: #f7f8fb; border-radius: 6px; padding: 10px 12px; }
+    .result { margin-top: 6px; border-top: 1px dashed #e3e7ee; padding-top: 14px; display: none; }
+    .result.show { display: block; }
+    .result-row { display: flex; justify-content: space-between; font-size: 13px; padding: 6px 0; color: #4b5563; }
+    .result-row b { color: #1f2329; font-weight: 600; }
+    .result-row .good { color: #16a34a; }
+
+    .footer { padding: 14px 18px 18px; border-top: 1px solid #f0f2f6; }
+    .primary { width: 100%; border: none; border-radius: 8px; padding: 12px; font-size: 14px; font-weight: 600; color: #fff; background: #2b579a; cursor: pointer; }
+    .primary:hover:not(:disabled) { background: #234a85; }
+    .primary:disabled { background: #b7c5da; cursor: not-allowed; }
+    .download { width: 100%; border: none; border-radius: 8px; padding: 12px; font-size: 14px; font-weight: 600; color: #fff; background: #16a34a; cursor: pointer; margin-top: 10px; display: none; text-decoration: none; text-align: center; }
+    .download.show { display: block; }
+    .download:hover { background: #128a3f; }
+
+    .toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); background: rgba(31,35,41,.92); color: #fff; font-size: 13px; padding: 10px 18px; border-radius: 8px; opacity: 0; pointer-events: none; transition: .2s; max-width: 70vw; }
+    .toast.show { opacity: 1; }
+
+    @media (max-width: 1000px) {
+        .sidebar { display: none; }
+        .layout { flex-direction: column; padding: 12px; }
+        .panel { width: 100%; }
+        .stage { min-height: 320px; }
+    }
+</style>
+</head>
+<body>
+    <div class="topbar">
+        <a class="back" href="/">← 首页</a>
+        <div class="logo">DOC</div>
+        <h1>PDF 转 Word</h1>
+        <span class="sub">按文字块重建段落，字号与加粗尽量保留，转出来可编辑</span>
+        <span class="status" id="tokenStatus">正在检查令牌...</span>
+    </div>
+
+    <div class="app">
+        <aside class="sidebar">
+            <a class="nav" href="/"><span class="dot">首</span>首页</a>
+            <a class="nav" href="/pdf"><span class="dot">压</span>PDF 压缩</a>
+            <a class="nav active" href="/pdf2word"><span class="dot">W</span>PDF 转 Word</a>
+            <a class="nav" href="/pdf2ppt"><span class="dot">P</span>PDF 转 PPT</a>
+            <a class="nav" href="/pdfsplit"><span class="dot">拆</span>PDF 拆分</a>
+            <a class="nav" href="/pdfmerge"><span class="dot">合</span>PDF 合并</a>
+        </aside>
+
+        <div class="layout">
+            <div class="stage">
+                <div class="filebar">
+                    <span class="name" id="fileName">尚未选择文件</span>
+                    <span class="size" id="fileSize"></span>
+                    <span class="pages" id="filePages"></span>
+                    <span class="spacer"></span>
+                    <button class="link-btn" id="removeBtn" style="display:none">移除文件</button>
+                </div>
+                <div class="dropzone" id="dropzone">
+                    <div class="icon">＋</div>
+                    <div class="tip">点击选择，或把 PDF 拖到这里</div>
+                    <div class="hint">单个文件不超过 100MB，不支持加密 PDF</div>
+                    <input type="file" id="fileInput" accept="application/pdf,.pdf" hidden>
+                </div>
+                <div class="preview-wrap" id="previewWrap">
+                    <iframe id="preview" title="PDF 预览"></iframe>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-body">
+                    <p class="panel-title">转换设置</p>
+
+                    <div class="field">
+                        <label>转换选项</label>
+                        <label class="check">
+                            <input type="checkbox" id="keepImages" checked>
+                            保留页面里的图片（扫描件建议勾选）
+                        </label>
+                    </div>
+
+                    <div class="field">
+                        <label for="ocrEngine">图片文字识别</label>
+                        <select id="ocrEngine">
+                            <option value="off" selected>不识别（只取文字层）</option>
+                            <option value="local">本机识别 · 免费</option>
+                            <option value="ai">DeepSeek 云端 · 约 0.0015 元/页</option>
+                        </select>
+                        <div class="hint" id="ocrHint">只提取 PDF 里现成的文字层，不出网、不花钱；扫描件里的图片会按原图保留。</div>
+                    </div>
+
+                    <div class="field">
+                        <label for="format">输出格式</label>
+                        <select id="format" disabled>
+                            <option>docx（可编辑文字）</option>
+                        </select>
+                    </div>
+
+                    <div class="tip">
+                        自带文字层的 PDF 直接取文字块，字号、加粗、中英文字体照搬；
+                        扫描件或插图靠图片文字识别变成文字；
+                        表格会退化成制表符分隔的段落。
+                    </div>
+
+                    <div class="result" id="result">
+                        <div class="result-row"><span>原始 PDF</span><b id="rOrigin">-</b></div>
+                        <div class="result-row"><span>输出 Word</span><b class="good" id="rWord">-</b></div>
+                        <div class="result-row"><span>页数</span><b id="rPages">-</b></div>
+                        <div class="result-row"><span>段落 / 图片</span><b id="rDetail">-</b></div>
+                        <div class="result-row" id="rOcrRow" style="display:none"><span>文字识别</span><b id="rOcr">-</b></div>
+                    </div>
+                </div>
+
+                <div class="footer">
+                    <button class="primary" id="startBtn" disabled>开始转换</button>
+                    <a class="download" id="downloadBtn" href="#" download>下载 Word</a>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast" id="toast"></div>
+
+<script>
+    const MAX_BYTES = 100 * 1024 * 1024;
+
+    const el = id => document.getElementById(id);
+    const dropzone = el('dropzone'), fileInput = el('fileInput'), preview = el('preview');
+    const fileNameEl = el('fileName'), fileSizeEl = el('fileSize'), filePagesEl = el('filePages');
+    const previewWrap = el('previewWrap'), removeBtn = el('removeBtn');
+    const keepImagesEl = el('keepImages'), startBtn = el('startBtn'), downloadBtn = el('downloadBtn');
+    const ocrEngineEl = el('ocrEngine'), ocrHintEl = el('ocrHint');
+    const resultBox = el('result'), toastEl = el('toast');
+
+    const params = new URLSearchParams(location.search);
+    const token = (params.get('token') || sessionStorage.getItem('token') || '').trim();
+    if (token) sessionStorage.setItem('token', token);
+    if (params.has('token')) window.history.replaceState(null, '', location.pathname);
+
+    const statusEl = el('tokenStatus');
+    if (!token) {
+        window.location.replace('/login?redirect=/pdf2word');
+    } else {
+        statusEl.textContent = '令牌已就绪';
+        statusEl.classList.add('ok');
+    }
+
+    // 三种识别方式的说明，切换下拉时跟着变
+    const OCR_HINTS = {
+        off: '只提取 PDF 里现成的文字层，不出网、不花钱；扫描件里的图片会按原图保留。',
+        local: '用系统自带的 OCR 识别，速度快、不花钱、文件不出本机。',
+        ai: '把扫描页上传到 DeepSeek 识别，精度更高、能还原标题层级，约 0.0015 元/页。'
+    };
+
+    function syncOcrHint() {
+        ocrHintEl.textContent = OCR_HINTS[ocrEngineEl.value] || '';
+        // 云端方案要把文件传出去，用醒目颜色提醒一下
+        ocrHintEl.classList.toggle('warn', ocrEngineEl.value === 'ai');
+    }
+
+    syncOcrHint();
+    ocrEngineEl.addEventListener('change', syncOcrHint);
+
+    // 先探一下两个引擎能不能用：不可用的选项直接置灰并说明原因
+    (async () => {
+        if (!token) return;
+        try {
+            const resp = await fetch('/api/pdf/ocr', { headers: { 'Authorization': 'Bearer ' + token } });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const localOk = data.local ? data.local.available : data.available;
+            const cloudOk = data.cloud ? data.cloud.available : false;
+
+            if (!localOk) {
+                const option = ocrEngineEl.querySelector('option[value="local"]');
+                if (option) { option.disabled = true; option.textContent = '本机识别 · 不可用'; }
+                if (ocrEngineEl.value === 'local') ocrEngineEl.value = 'off';
+            }
+            if (!cloudOk) {
+                const option = ocrEngineEl.querySelector('option[value="ai"]');
+                if (option) { option.disabled = true; option.textContent = '云端识别 · 未配置'; }
+            }
+            if (!localOk && !cloudOk) {
+                ocrHintEl.textContent = (data.local && data.local.reason) || '本机识别不可用';
+                ocrHintEl.classList.add('warn');
+                return;
+            }
+            syncOcrHint();
+        } catch (_) {
+            // 探测失败不拦主流程，真转换时后端还会再校验一次
+        }
+    })();
+
+    let currentFile = null;
+    let sourceUrl = null;
+    let resultUrl = null;
+    let busy = false;
+
+    function formatSize(bytes) {
+        if (bytes >= 1024 * 1024) return (bytes / 1024 / 1024).toFixed(2) + 'MB';
+        if (bytes >= 1024) return (bytes / 1024).toFixed(0) + 'KB';
+        return bytes + 'B';
+    }
+
+    function toast(text, ms = 2600) {
+        toastEl.textContent = text;
+        toastEl.classList.add('show');
+        clearTimeout(toast.timer);
+        toast.timer = setTimeout(() => toastEl.classList.remove('show'), ms);
+    }
+
+    function revoke(url) { if (url) URL.revokeObjectURL(url); }
+
+    function resetResult() {
+        revoke(resultUrl);
+        resultUrl = null;
+        resultBox.classList.remove('show');
+        downloadBtn.classList.remove('show');
+        downloadBtn.removeAttribute('href');
+    }
+
+    async function countPages(file) {
+        try {
+            const decoder = new TextDecoder('latin1');
+            const parts = [await file.slice(0, 65536).arrayBuffer(), await file.slice(-65536).arrayBuffer()];
+            let best = 0;
+            for (const buf of parts) {
+                const text = decoder.decode(new Uint8Array(buf));
+                for (const m of text.matchAll(/\/Count\s+(\d+)/g)) {
+                    best = Math.max(best, parseInt(m[1], 10) || 0);
+                }
+                best = Math.max(best, [...text.matchAll(/\/Type\s*\/Page[^s]/g)].length);
+            }
+            return best;
+        } catch (_) {
+            return 0;
+        }
+    }
+
+    async function setFile(file) {
+        if (!file) return;
+        if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+            toast('只能上传 PDF 文件');
+            return;
+        }
+        if (file.size > MAX_BYTES) {
+            toast('文件超过 100MB 上限');
+            return;
+        }
+
+        revoke(sourceUrl);
+        resetResult();
+        currentFile = file;
+        sourceUrl = URL.createObjectURL(file);
+
+        fileNameEl.textContent = file.name;
+        fileNameEl.title = file.name;
+        fileSizeEl.textContent = formatSize(file.size);
+        removeBtn.style.display = 'inline-block';
+        dropzone.style.display = 'none';
+        previewWrap.style.display = 'block';
+        preview.src = sourceUrl + '#toolbar=0&navpanes=0&view=FitH';
+
+        const pages = await countPages(file);
+        if (pages) {
+            filePagesEl.textContent = '共 ' + pages + ' 页';
+            filePagesEl.style.display = 'inline-block';
+        } else {
+            filePagesEl.style.display = 'none';
+        }
+        startBtn.disabled = !token;
+    }
+
+    function clearFile() {
+        revoke(sourceUrl);
+        resetResult();
+        currentFile = null;
+        sourceUrl = null;
+        fileInput.value = '';
+        fileNameEl.textContent = '尚未选择文件';
+        fileSizeEl.textContent = '';
+        filePagesEl.style.display = 'none';
+        removeBtn.style.display = 'none';
+        preview.removeAttribute('src');
+        previewWrap.style.display = 'none';
+        dropzone.style.display = 'flex';
+        startBtn.disabled = true;
+    }
+
+    dropzone.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', e => setFile(e.target.files[0]));
+    removeBtn.addEventListener('click', clearFile);
+
+    ['dragenter', 'dragover'].forEach(evt =>
+        dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.add('dragover'); }));
+    ['dragleave', 'drop'].forEach(evt =>
+        dropzone.addEventListener(evt, e => { e.preventDefault(); dropzone.classList.remove('dragover'); }));
+    dropzone.addEventListener('drop', e => setFile(e.dataTransfer.files[0]));
+    previewWrap.addEventListener('dragover', e => e.preventDefault());
+    previewWrap.addEventListener('drop', e => { e.preventDefault(); setFile(e.dataTransfer.files[0]); });
+
+    async function startConvert() {
+        if (busy || !currentFile) return;
+        if (!token) {
+            toast('缺少接口令牌，请重新登录');
+            return;
+        }
+
+        const form = new FormData();
+        form.append('file', currentFile, currentFile.name);
+        form.append('include_images', keepImagesEl.checked ? 'true' : 'false');
+        form.append('ocr_engine', ocrEngineEl.value);
+
+        busy = true;
+        const oldText = startBtn.textContent;
+        startBtn.disabled = true;
+        startBtn.textContent = '转换中，请稍候...';
+        resetResult();
+
+        try {
+            const resp = await fetch('/api/pdf/to-word', {
+                method: 'POST',
+                headers: { 'Authorization': 'Bearer ' + token },
+                body: form
+            });
+
+            if (!resp.ok) {
+                if (resp.status === 401 || resp.status === 403) {
+                    sessionStorage.removeItem('token');
+                    window.location.replace('/login?redirect=/pdf2word');
+                    return;
+                }
+                let detail = 'HTTP ' + resp.status;
+                try {
+                    const data = await resp.json();
+                    detail = data.detail || detail;
+                } catch (_) { /* 非 JSON 错误体，保留状态码 */ }
+                throw new Error(detail);
+            }
+
+            const blob = await resp.blob();
+            revoke(resultUrl);
+            resultUrl = URL.createObjectURL(blob);
+
+            const pages = parseInt(resp.headers.get('X-Word-Pages') || '', 10) || 0;
+            const paragraphs = resp.headers.get('X-Word-Paragraphs') || '0';
+            const images = resp.headers.get('X-Word-Images') || '0';
+            const wordSize = parseInt(resp.headers.get('X-Word-Size') || '', 10) || blob.size;
+            const pdfSize = parseInt(resp.headers.get('X-Pdf-Size') || '', 10) || currentFile.size;
+            const ocrPages = parseInt(resp.headers.get('X-Word-Ocr-Pages') || '', 10) || 0;
+            const ocrBlocks = parseInt(resp.headers.get('X-Word-Ocr-Blocks') || '', 10) || 0;
+            const cloudPages = parseInt(resp.headers.get('X-Word-Cloud-Pages') || '', 10) || 0;
+
+            el('rOrigin').textContent = formatSize(pdfSize);
+            el('rWord').textContent = formatSize(wordSize);
+            el('rPages').textContent = pages ? pages + ' 页' : '-';
+            el('rDetail').textContent = paragraphs + ' / ' + images;
+
+            const ocrRow = el('rOcrRow');
+            if (ocrBlocks) {
+                let label = ocrPages + ' 页 / ' + ocrBlocks + ' 段';
+                if (cloudPages) label += '（云端 ' + cloudPages + ' 页）';
+                el('rOcr').textContent = label;
+                ocrRow.style.display = 'flex';
+            } else {
+                ocrRow.style.display = 'none';
+            }
+
+            const stem = currentFile.name.replace(/\.pdf$/i, '');
+            downloadBtn.href = resultUrl;
+            downloadBtn.download = stem + '.docx';
+            downloadBtn.classList.add('show');
+            resultBox.classList.add('show');
+            if (ocrEngineEl.value === 'off' && paragraphs === '0' && images !== '0') {
+                toast('这份 PDF 没有文字层（扫描件），需要文字请在上方选择识别方式', 5000);
+            } else if (ocrEngineEl.value !== 'off' && !ocrBlocks) {
+                toast('转换完成，但没识别到图片文字（可能本页本来就有文字层）', 4000);
+            } else {
+                toast('转换完成，可下载 Word');
+            }
+        } catch (err) {
+            toast('转换失败：' + err.message, 4000);
+        } finally {
+            busy = false;
+            startBtn.textContent = oldText;
+            startBtn.disabled = !currentFile || !token;
+        }
+    }
+
+    startBtn.addEventListener('click', startConvert);
+</script>
+</body>
+</html>

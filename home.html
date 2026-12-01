@@ -25,6 +25,10 @@
     .entry .icon { width: 48px; height: 48px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 24px; flex-shrink: 0; }
     .entry .icon.chat { background: #e8f3ff; }
     .entry .icon.pdf { background: #fff1e8; }
+    .entry .icon.ppt { background: #ffece5; }
+    .entry .icon.word { background: #eef3fb; }
+    .entry .icon.split { background: #f2eefc; }
+    .entry .icon.merge { background: #eef3ff; }
     .entry .body { flex: 1; min-width: 0; }
     .entry .title { font-size: 16px; font-weight: 600; margin: 0 0 6px; }
     .entry .desc { font-size: 13px; color: #6b7280; line-height: 1.6; margin: 0 0 10px; }
@@ -63,6 +67,38 @@
                 <p class="title">PDF 文件压缩</p>
                 <p class="desc">按目标体积或按画质档位压缩 PDF，浏览器里预览、压缩后直接下载。</p>
                 <span class="go">进入压缩 →</span>
+            </div>
+        </a>
+        <a class="entry" id="pdf2pptEntry" href="/pdf2ppt">
+            <div class="icon ppt">📊</div>
+            <div class="body">
+                <p class="title">PDF 转 PPT</p>
+                <p class="desc">每页转成一张铺满的幻灯片，版式原样保留；可选画质档位与页面范围。</p>
+                <span class="go">进入转换 →</span>
+            </div>
+        </a>
+        <a class="entry" id="pdf2wordEntry" href="/pdf2word">
+            <div class="icon word">📝</div>
+            <div class="body">
+                <p class="title">PDF 转 Word</p>
+                <p class="desc">按文字块重建段落，字号、加粗、中英文字体尽量保留，转出来可直接编辑。</p>
+                <span class="go">进入转换 →</span>
+            </div>
+        </a>
+        <a class="entry" id="pdfsplitEntry" href="/pdfsplit">
+            <div class="icon split">✂️</div>
+            <div class="body">
+                <p class="title">PDF 拆分</p>
+                <p class="desc">按固定页数、自定义范围、均分或一级书签拆成多份，打包 ZIP 下载。</p>
+                <span class="go">进入拆分 →</span>
+            </div>
+        </a>
+        <a class="entry" id="pdfmergeEntry" href="/pdfmerge">
+            <div class="icon merge">🧩</div>
+            <div class="body">
+                <p class="title">PDF 合并</p>
+                <p class="desc">多份 PDF 按列表顺序拼成一份，每份可只取其中几页，支持拖动添加与排序。</p>
+                <span class="go">进入合并 →</span>
             </div>
         </a>
     </div>
