@@ -4,16 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MiaChat 工具箱</title>
+<link rel="stylesheet" href="/static/app.css">
 <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #eef1f6; color: #1f2329; display: flex; flex-direction: column; }
+    /* 首页内容可能超过一屏，用 min-height 撑开而不是固定高度 */
+    body { min-height: 100vh; display: flex; flex-direction: column; }
 
-    .topbar { display: flex; align-items: center; gap: 10px; padding: 14px 22px; background: #fff; border-bottom: 1px solid #e3e7ee; }
-    .topbar .logo { width: 28px; height: 28px; border-radius: 6px; background: #2f6bff; color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
-    .topbar h1 { font-size: 16px; font-weight: 600; margin: 0; }
-    .topbar .user { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #e8f3ff; color: #2f6bff; }
-    .topbar .logout { font-size: 12px; padding: 5px 10px; border: 1px solid #d8dde6; border-radius: 6px; background: #fff; color: #4b5563; cursor: pointer; font-family: inherit; }
-    .topbar .logout:hover { border-color: #e54545; color: #e54545; }
+    /* 顶栏 logo 是「PDF」三个字母，字号比工具页大一号 */
+    :root { --logo-size: 13px; }
 
     .hero { text-align: center; padding: 64px 22px 36px; }
     .hero h2 { font-size: 30px; margin: 0 0 12px; letter-spacing: .5px; }

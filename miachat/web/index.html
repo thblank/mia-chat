@@ -4,26 +4,31 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>MiaChat</title>
+<link rel="stylesheet" href="/static/app.css">
 <style>
+    /* 聊天页是独立视觉体系：沿用旧变量名，值统一指向公共主题色 */
     :root {
-        --blue: #2f6bff;
-        --blue-weak: #eef3ff;
+        --blue: var(--brand);
+        --blue-weak: var(--brand-soft);
         --text: #1f2329;
         --text-weak: #8a9099;
         --border: #e6e8ee;
     }
-    * { box-sizing: border-box; }
-    html, body { height: 100%; }
-    body { margin: 0; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; color: var(--text); background: #fff; display: flex; flex-direction: column; }
 
-    /* ---------- 顶栏 ---------- */
-    .topbar { display: flex; align-items: center; gap: 12px; padding: 12px 20px; border-bottom: 1px solid #f0f1f4; flex-shrink: 0; }
-    .back { font-size: 13px; color: #4b5563; text-decoration: none; }
-    .back:hover { color: var(--blue); }
+    html, body { height: 100%; }
+    body { background: #fff; display: flex; flex-direction: column; }
+
+    /* ---------- 顶栏：覆盖公共层的圆角胶囊样式 ---------- */
+    .topbar { gap: 12px; padding: 12px 20px; border-bottom: 1px solid #f0f1f4; flex-shrink: 0; }
+    .topbar .back { font-size: 13px; color: #4b5563; padding: 0; border: none; }
+    .topbar .back:hover { color: var(--blue); }
+    .topbar .logout { border-color: var(--border); }
     .brand { font-size: 14px; font-weight: 600; }
     .brand small { font-weight: 400; color: var(--text-weak); font-size: 12px; margin-left: 6px; }
     .spacer { flex: 1; }
     .user { font-size: 12px; color: var(--blue); background: var(--blue-weak); padding: 4px 10px; border-radius: 12px; }
+    /* 公共层的用户胶囊底色是 #e8f3ff，聊天页沿用原来的 --blue-weak */
+    .topbar .user { background: var(--blue-weak); }
     .logout { font-size: 12px; color: #4b5563; background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px; cursor: pointer; font-family: inherit; }
     .logout:hover { border-color: #e54545; color: #e54545; }
 
@@ -79,13 +84,13 @@
     .composer-foot { display: flex; align-items: center; gap: 10px; }
     .hint { font-size: 12px; color: #b0b7c2; }
     .send { margin-left: auto; width: 36px; height: 36px; border: none; border-radius: 50%; background: var(--blue); color: #fff; font-size: 17px; cursor: pointer; display: flex; align-items: center; justify-content: center; transition: background .15s, transform .1s; }
-    .send:hover:not(:disabled) { background: #1f56e0; }
+    .send:hover:not(:disabled) { background: var(--brand-hover); }
     .send:active:not(:disabled) { transform: scale(.94); }
     .send:disabled { background: #cfd9f7; cursor: not-allowed; }
     .foot-note { max-width: 760px; margin: 10px auto 0; text-align: center; font-size: 11px; color: #bcc2cc; }
 
-    .toast { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); background: rgba(31, 35, 41, .9); color: #fff; font-size: 13px; padding: 8px 16px; border-radius: 8px; opacity: 0; pointer-events: none; transition: .2s; }
-    .toast.show { opacity: 1; }
+    /* 输入框在底部，提示要抬高，避免压住发送按钮 */
+    .toast { bottom: 110px; }
 
     @media (max-width: 640px) {
         .bubble { max-width: 88%; }

@@ -1,0 +1,130 @@
+/* ============================================================
+   MiaChat 全站公共样式
+
+   用法：页面在 <style> 之前引入本文件，
+         <style> 里只写「变量覆盖 + 本页独有规则」。
+
+   换主题色：覆写 :root 里的 --brand* 这 5 个变量即可。
+   改布局：直接改这里，全部页面同步生效。
+   ============================================================ */
+
+:root {
+    /* 主题色：PDF 工具页各自覆盖这 5 个即可换主色 */
+    --brand: #2f6bff;
+    --brand-hover: #1f56e0;
+    --brand-disabled: #b9c6e8;
+    --brand-soft: #eef3ff;      /* 导航选中底色 */
+    --brand-tint: #f7faff;      /* 悬停 / 拖入时的浅底 */
+
+    /* 布局微调：只有个别页面尺寸不同，用它覆写，避免整条规则复制 */
+    --logo-size: 11px;
+    --panel-width: 320px;
+    --filebar-gap: 10px;
+    --name-max: 46%;
+    --panel-title-gap: 10px;
+    --field-gap: 18px;
+    --result-gap: 6px;
+}
+
+/* ---------- 基础 ---------- */
+* { box-sizing: border-box; }
+
+body {
+    margin: 0;
+    font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+    background: #eef1f6;
+    color: #1f2329;
+}
+
+/* ---------- 顶栏 ---------- */
+.topbar { display: flex; align-items: center; gap: 10px; padding: 14px 22px; background: #fff; border-bottom: 1px solid #e3e7ee; }
+.topbar .logo { width: 28px; height: 28px; border-radius: 6px; background: var(--brand); color: #fff; font-size: var(--logo-size); font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.topbar h1 { font-size: 16px; font-weight: 600; margin: 0; }
+.topbar .sub { font-size: 12px; color: #8a9099; margin-left: 4px; }
+.topbar .status { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #f2f4f8; color: #6b7280; }
+.topbar .status.ok { background: #e8f3ff; color: #2f6bff; }
+.topbar .status.bad { background: #fff1f0; color: #e54545; }
+.topbar .back { font-size: 12px; color: #4b5563; text-decoration: none; padding: 5px 10px; border: 1px solid #d8dde6; border-radius: 6px; }
+.topbar .back:hover { border-color: #2f6bff; color: #2f6bff; }
+.topbar .user { margin-left: auto; font-size: 12px; padding: 4px 10px; border-radius: 12px; background: #e8f3ff; color: #2f6bff; }
+.topbar .logout { font-size: 12px; padding: 5px 10px; border: 1px solid #d8dde6; border-radius: 6px; background: #fff; color: #4b5563; cursor: pointer; font-family: inherit; }
+.topbar .logout:hover { border-color: #e54545; color: #e54545; }
+
+/* ---------- 骨架：侧栏 + 主区 + 参数面板 ---------- */
+.app { flex: 1; display: flex; min-height: 0; }
+.sidebar { width: 208px; flex-shrink: 0; background: #fff; border-right: 1px solid #e3e7ee; padding: 14px 12px; overflow-y: auto; }
+.nav { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 8px; font-size: 13px; color: #4b5563; text-decoration: none; margin-bottom: 4px; }
+.nav .dot { width: 24px; height: 24px; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; background: #f2f4f8; color: #6b7280; flex-shrink: 0; }
+.nav:hover { background: #f7faff; color: #2f6bff; }
+.nav.active { background: var(--brand-soft); color: var(--brand); font-weight: 600; }
+.nav.active .dot { background: var(--brand); color: #fff; }
+.layout { flex: 1; display: flex; gap: 16px; padding: 16px 22px 22px; min-width: 0; min-height: 0; }
+
+/* ---------- 上传 / 预览 ---------- */
+.stage { flex: 1; min-width: 0; background: #fff; border-radius: 10px; border: 1px solid #e3e7ee; display: flex; flex-direction: column; overflow: hidden; }
+.filebar { display: flex; align-items: center; gap: var(--filebar-gap); padding: 12px 16px; border-bottom: 1px solid #f0f2f6; font-size: 13px; }
+.filebar .name { font-weight: 600; max-width: var(--name-max); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filebar .size { color: #8a9099; }
+.filebar .pages { font-size: 12px; padding: 3px 8px; border-radius: 10px; background: #f2f4f8; color: #6b7280; display: none; }
+.filebar .spacer { flex: 1; }
+.link-btn { border: 1px solid #d8dde6; background: #fff; color: #4b5563; font-size: 12px; padding: 5px 12px; border-radius: 6px; cursor: pointer; }
+.link-btn:hover { border-color: #2f6bff; color: #2f6bff; }
+.link-btn.danger:hover { border-color: #e54545; color: #e54545; }
+
+.dropzone { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; margin: 16px; border: 2px dashed #cfd6e4; border-radius: 10px; color: #8a9099; cursor: pointer; transition: .15s; text-align: center; padding: 20px; }
+.dropzone:hover, .dropzone.dragover { border-color: var(--brand); background: var(--brand-tint); color: var(--brand); }
+.dropzone .icon { font-size: 40px; line-height: 1; }
+.dropzone .tip { font-size: 13px; }
+.dropzone .hint { font-size: 12px; color: #aab1bd; }
+
+.preview-wrap { flex: 1; display: none; flex-direction: column; padding: 0 16px 16px; min-height: 0; }
+.preview-wrap iframe { width: 100%; height: 100%; border: 1px solid #eef0f4; border-radius: 8px; background: #f7f8fa; }
+
+/* ---------- 参数面板 ---------- */
+.panel { width: var(--panel-width); flex-shrink: 0; background: #fff; border-radius: 10px; border: 1px solid #e3e7ee; display: flex; flex-direction: column; }
+.panel-body { flex: 1; overflow-y: auto; padding: 18px; }
+.panel-title { font-size: 13px; font-weight: 600; color: #8a9099; margin: 0 0 var(--panel-title-gap); letter-spacing: .5px; }
+.field { margin-bottom: var(--field-gap); }
+.field label { display: block; font-size: 13px; color: #4b5563; margin-bottom: 6px; }
+.field.inline { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.field.inline label { margin-bottom: 0; }
+.field .hint { font-size: 12px; line-height: 1.6; color: #8a9099; margin-top: 4px; }
+.field .hint.warn { color: #c2410c; }
+
+/* ---------- 表单控件 ---------- */
+select, input[type="number"], input[type="text"] { font-family: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid #d8dde6; border-radius: 6px; outline: none; background: #fff; color: #1f2329; }
+select:focus, input[type="number"]:focus, input[type="text"]:focus { border-color: var(--brand); }
+select { width: 100%; }
+select:disabled { background: #f6f7fa; color: #6b7280; }
+.check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: #4b5563; cursor: pointer; padding: 8px 0; }
+.check input { accent-color: var(--brand); margin: 0; }
+.check.disabled { color: #b6bcc6; cursor: not-allowed; }
+.tip { font-size: 12px; line-height: 1.7; color: #8a9099; background: #f7f8fb; border-radius: 6px; padding: 10px 12px; }
+.soon { font-size: 12px; color: #a8aeb8; border: 1px solid #e6e9ef; border-radius: 6px; padding: 3px 10px; background: #fafbfc; }
+
+/* ---------- 结果与按钮 ---------- */
+.result { margin-top: var(--result-gap); border-top: 1px dashed #e3e7ee; padding-top: 14px; display: none; }
+.result.show { display: block; }
+.result-row { display: flex; justify-content: space-between; font-size: 13px; padding: 6px 0; color: #4b5563; }
+.result-row b { color: #1f2329; font-weight: 600; }
+.result-row .good { color: #16a34a; }
+
+.footer { padding: 14px 18px 18px; border-top: 1px solid #f0f2f6; }
+.primary { width: 100%; border: none; border-radius: 8px; padding: 12px; font-size: 14px; font-weight: 600; color: #fff; background: var(--brand); cursor: pointer; }
+.primary:hover:not(:disabled) { background: var(--brand-hover); }
+.primary:disabled { background: var(--brand-disabled); cursor: not-allowed; }
+.download { width: 100%; border: none; border-radius: 8px; padding: 12px; font-size: 14px; font-weight: 600; color: #fff; background: #16a34a; cursor: pointer; margin-top: 10px; display: none; text-decoration: none; text-align: center; }
+.download.show { display: block; }
+.download:hover { background: #128a3f; }
+
+/* ---------- 浮层提示 ---------- */
+.toast { position: fixed; left: 50%; bottom: 32px; transform: translateX(-50%); background: rgba(31,35,41,.92); color: #fff; font-size: 13px; padding: 10px 18px; border-radius: 8px; opacity: 0; pointer-events: none; transition: .2s; max-width: 70vw; }
+.toast.show { opacity: 1; }
+
+/* ---------- 窄屏：收起侧栏，三栏转单栏 ---------- */
+@media (max-width: 1000px) {
+    .sidebar { display: none; }
+    .layout { flex-direction: column; padding: 12px; }
+    .panel { width: 100%; }
+    .stage { min-height: 320px; }
+}

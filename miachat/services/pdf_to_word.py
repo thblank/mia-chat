@@ -25,8 +25,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 from PIL import Image
 
-import ocr
-import ocr_cloud
+from . import ocr, ocr_cloud
 
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 MAX_PAGES = 200
