@@ -19,6 +19,19 @@ WEB_DIR = PACKAGE_DIR / "web"
 # 1. 先加载 .env（必须在导入 mem0/torch 之前设置 HF_ENDPOINT）
 load_dotenv(BASE_DIR / ".env")
 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
+# mem0 默认把使用统计上报到 PostHog，弱网/断网时会抱慢启动，本机工具不需要它
+os.environ.setdefault("MEM0_TELEMETRY", "False")
+
+# 便携包会把向量模型放在 models/ 下一起分发，存在就直接用它，
+# 这样对方首次启动不需要联网下载；开发机上没有这个目录则继续用全局缓存。
+_LOCAL_MODEL_DIR = BASE_DIR / "models"
+if (_LOCAL_MODEL_DIR / "hub").is_dir():
+    os.environ.setdefault("HF_HOME", str(_LOCAL_MODEL_DIR))
+    # 模型已经随包分发，再联网只会去核对版本（还可能卡在镜像限流上），直接离线模式
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
+    os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+    # 离线模式下 huggingface_hub 会打一条“Could not reach the Hub”警告，对使用者没意义
+    logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
 
 # 2. 所有敏感配置只从环境变量读，代码里不出现任何明文
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "").strip()
@@ -33,9 +46,26 @@ LOGIN_PASSWORD = os.getenv("LOGIN_PASSWORD", "0000")
 # 登录会话有效期（秒），默认 12 小时
 SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", str(12 * 3600)))
 
+# 服务监听：便携包被双击时自动选一个没被占用的端口，所以这里只是起始端口
+APP_HOST = os.getenv("APP_HOST", "127.0.0.1").strip() or "127.0.0.1"
+APP_PORT = int(os.getenv("APP_PORT", "8000"))
+# 启动后自动拉起浏览器（便携包默认 1，开发时用 0 免得每跑一次弹一个窗口）
+OPEN_BROWSER = os.getenv("OPEN_BROWSER", "0") == "1"
+
 # ================= 记忆（mem0）配置 =================
+
+
+def _abs_path(raw: str, default: Path) -> Path:
+    """相对路径统一按项目根解析，否则从别处双击启动会读到另一个空库。"""
+    raw = (raw or "").strip()
+    if not raw:
+        return default
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else (BASE_DIR / path)
+
+
 # 记忆库落盘目录：用绝对路径，避免换工作目录启动时写到另一个空库里
-QDRANT_PATH = Path(os.getenv("QDRANT_PATH", "").strip() or (BASE_DIR / "my_qdrant_db"))
+QDRANT_PATH = _abs_path(os.getenv("QDRANT_PATH", ""), BASE_DIR / "my_qdrant_db")
 # 每个用户检索时注入 prompt 的记忆条数
 MEMORY_TOP_K = int(os.getenv("MEMORY_TOP_K", "3"))
 # 相似度阈值，低于该分数的记忆不注入 prompt，避免带偏回答

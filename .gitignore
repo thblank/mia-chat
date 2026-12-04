@@ -4,3 +4,7 @@ __pycache__/
 *.pyc
 .env
 my_qdrant_db/
+
+# 便携包产物（build_portable.ps1 生成，体积 1GB 级别，不入库）
+dist/
+models/
